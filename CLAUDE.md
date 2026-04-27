@@ -25,9 +25,29 @@ Part of the datasculptures portfolio — datasculptures.com.
 
 ## Current state
 
-**Phase:** 0 — in progress
-**Branch:** feature/phase-0-scaffold
-**Next step:** Complete Phase 0 scaffolding
+**Phase:** 0 — complete / Phase 1 — not started
+**Branch:** main (tagged v0.1.0)
+**Next step:** Create feature/phase-1-neighborhood branch and begin Phase 1
+
+## Session 1 — 2026-04-27
+### Branch: feature/phase-0-scaffold
+### Completed:
+- [x] Directory structure: src/edm/ layout with all subpackages
+- [x] CLAUDE.md, LICENSE (MIT 2026), .gitignore
+- [x] pyproject.toml (PEP 621, ruff/mypy/pytest/coverage config)
+- [x] src/edm/__init__.py (__version__=0.1.0), __main__.py, cli.py
+- [x] 20 stub modules with docstrings only
+- [x] tests/__init__.py, conftest.py, test_smoke.py (4 smoke tests)
+- [x] README.md
+- [x] git init, conventional commits, --no-ff merge to main, v0.1.0 tag
+- [x] pip install -e .[dev] verified
+### Tests added: 4 (all passing)
+### Coverage: 100% (all stubs, only real code is cli.py + __init__.py)
+### Open issues:
+- [ ] Python 3.12 is installed (not 3.11) — runtime works fine; mypy targets 3.11 as required
+### Next session starts at:
+- [ ] git checkout -b feature/phase-1-neighborhood
+- [ ] Implement edm/io/loaders.py per Phase 1 §3.1
 
 ---
 
