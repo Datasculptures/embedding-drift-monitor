@@ -1,0 +1,314 @@
+# Embedding Drift Monitor — Claude Code Project File
+
+> Place this file at the project root as `CLAUDE.md`.
+> At the start of every session, tell Claude Code: **"Read CLAUDE.md before doing anything."**
+> Update the `## Current state` section after each phase completes.
+
+---
+
+## What this project is
+
+A Python CLI tool that quantifies how much an embedding space changes when
+the underlying embedding model is updated, swapped, or retrained. Given a
+reference corpus embedded under two models (or model versions), EDM computes
+a six-metric battery and produces an opinionated report identifying where
+the space shifted and how severely.
+
+Third member of the datasculptures embedding space trilogy:
+- **LLE** — What structures exist in this embedding space? (Exploration)
+- **RQB** — When I reduce this space, how much structure is preserved? (Evaluation)
+- **EDM** — When the underlying model changes, how much structure shifts? (Monitoring)
+
+Part of the datasculptures portfolio — datasculptures.com.
+
+---
+
+## Current state
+
+**Phase:** 0 — in progress
+**Branch:** feature/phase-0-scaffold
+**Next step:** Complete Phase 0 scaffolding
+
+---
+
+## Non-negotiable constraints
+
+These apply to every file, every session, every phase. Do not ask whether
+they apply. They always apply.
+
+### Security (enforce without being asked)
+
+- **Path traversal**: all input paths must be resolved with `Path.resolve()`
+  and validated with `.relative_to(allowed_root)` before any I/O. The only
+  exception is operator-supplied config paths (e.g. `--config`), which skip
+  the traversal guard with an explicit code comment explaining why.
+- **File size cap**: check `path.stat().st_size` before `open()`. Default
+  cap is **50 MB** per embedding file (exemption from the portfolio-standard
+  10 MB — documented rationale: a 50K × 768d float32 matrix is ~150 MB;
+  a 10K × 300d matrix is ~12 MB; 50 MB accommodates most practical corpora
+  while preventing accidental multi-GB loads). Config files and label files
+  retain the standard 10 MB cap.
+- **Encoding**: always `open(..., encoding='utf-8', errors='strict')` for
+  text files (CSV, TSV, labels, config). Binary files (.npy, .npz) use
+  `numpy.load(path, allow_pickle=False)`.
+- **No pickle**: `allow_pickle=False` on every `numpy.load` call. Do not
+  import pickle anywhere in the codebase. Do not use `joblib.load`.
+- **No subprocess**: never call `subprocess`, `os.system`, or `os.popen`.
+- **No network**: no HTTP requests, no telemetry, no model downloads, no
+  API calls. EDM is fully offline.
+- **Error messages**: never expose full resolved paths. Use `path.name` only.
+  Never echo arbitrary content from input files into error messages.
+- **No secrets**: the repository must be safe to publish publicly at any
+  commit.
+
+### Code quality (enforce without being asked)
+
+- **Type hints**: every function signature is fully annotated. `mypy --strict`
+  must pass with zero errors.
+- **Linting**: `ruff check src/ tests/` must report zero errors.
+  Line length 100. Target Python 3.11.
+- **Tests**: `pytest -v` must pass with zero failures before any commit.
+  Coverage target ≥ 90% per module from Phase 1 onward.
+- **Determinism**: all computations are deterministic given the same inputs
+  and random seed. Every output format has a repeat-run byte-equality test
+  where applicable. Sets are sorted before iteration. Floating-point
+  accumulation order is fixed.
+- **No mutable default arguments.** Use `None` and assign inside the function.
+- **Docstrings**: every public function, class, and module has a docstring
+  following Google style.
+
+### Git workflow (enforce without being asked)
+
+- **Conventional Commits**: every commit message follows the format
+  `type(scope): short description`. Types: `feat`, `fix`, `test`, `docs`,
+  `refactor`, `chore`. The diff shows *what*; the message explains *why*.
+- **Feature branches**: one branch per phase, named `feature/phase-N-name`.
+  Branch from `main`, merge back to `main`.
+- **`--no-ff` merges**: always use `git merge --no-ff` to preserve branch
+  history in the merge commit.
+- **Annotated version tags**: after each phase merge, tag with
+  `git tag -a vX.Y.Z -m "Phase N complete: description"`.
+- **Small, independently green commits**: each commit should leave the
+  project in a state where `pytest` passes and `ruff check` is clean.
+  Target 10–30 commits per phase.
+- **No squashing on merge.** The commit history is a development journal.
+
+### Architecture invariants
+
+- **Separation of concerns**: io → core → metrics → analysis → cli.
+  Metrics modules never import from cli. IO modules never import from
+  metrics. The cli module orchestrates; it does not compute.
+- **Dataclasses for results**: every metric function returns a frozen
+  dataclass, not a dict or tuple. This makes the API self-documenting
+  and type-checkable.
+- **Pre-computed embeddings only**: EDM does not generate, download, or
+  train embeddings. It operates on matrices the user has already produced.
+  No embedding model libraries in the dependency tree.
+
+---
+
+## Package layout
+
+```
+embedding-drift-monitor/
+├── CLAUDE.md
+├── LICENSE
+├── README.md
+├── pyproject.toml
+├── .gitignore
+├── src/
+│   └── edm/
+│       ├── __init__.py          # __version__ only
+│       ├── __main__.py          # python -m edm
+│       ├── cli.py               # Click CLI — orchestration only
+│       ├── io/
+│       │   ├── __init__.py
+│       │   ├── loaders.py       # .npy, .npz, .csv, .tsv → ndarray
+│       │   ├── labels.py        # label/metadata loading
+│       │   └── exporters.py     # text, json, markdown formatters
+│       ├── metrics/
+│       │   ├── __init__.py
+│       │   ├── neighborhood.py  # Jaccard stability, Spearman rank
+│       │   ├── distance.py      # KS shift, Mantel correlation
+│       │   ├── cluster.py       # HDBSCAN + ARI
+│       │   └── hubness.py       # N_k hub correlation
+│       ├── analysis/
+│       │   ├── __init__.py
+│       │   ├── drift_regions.py # per-region reporting
+│       │   ├── severity.py      # threshold classification
+│       │   └── recommendations.py
+│       ├── core/
+│       │   ├── __init__.py
+│       │   ├── knn.py           # shared k-NN infrastructure
+│       │   ├── sampling.py      # deterministic sampling for pairwise metrics
+│       │   ├── validation.py    # input validation and shape checking
+│       │   └── progress.py      # stderr progress reporting
+│       └── config/
+│           ├── __init__.py
+│           └── thresholds.py    # default + TOML-overridable severity thresholds
+├── tests/
+│   ├── __init__.py
+│   ├── conftest.py
+│   └── ...                      # test files per module
+└── docs/
+    ├── edm-concept.md           # full concept document
+    ├── edm-phase-0.md
+    ├── edm-phase-1.md
+    └── edm-phase-2.md
+```
+
+Note: uses `src/edm/` layout (consistent with TBM and DTS), not a flat
+`edm/` at the project root. The `pyproject.toml` must include:
+
+```toml
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["edm*"]
+```
+
+And ruff/mypy/pytest commands reference `src/` not `edm/`:
+
+```
+ruff check src/ tests/
+mypy src/edm
+pytest --cov=edm
+```
+
+---
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | General / unexpected error |
+| 2 | Invalid input (bad arguments, unsupported format, invalid k) |
+| 3 | Path or file size violation (traversal attempt, exceeds cap) |
+| 10 | Shape mismatch (different row counts between A and B) |
+| 11 | Degenerate input (all-NaN matrix, zero-variance space, < 2 rows) |
+
+These are implemented in the CLI layer. Metric modules raise exceptions;
+the CLI catches them and maps to exit codes.
+
+---
+
+## Dependencies
+
+**Runtime** (pinned to minimum compatible versions):
+- `numpy >= 1.24`
+- `scipy >= 1.11`
+- `scikit-learn >= 1.3`
+- `hdbscan >= 0.8.33`
+- `click >= 8.1`
+
+**Dev only:**
+- `pytest >= 7.4`
+- `pytest-cov >= 4.1`
+- `ruff >= 0.1.0`
+- `mypy >= 1.5`
+
+No optional dependencies that change output. No network-dependent
+libraries. If `hdbscan` requires C++ build tools on Windows, document
+the prerequisite but do not remove the dependency.
+
+---
+
+## File size cap rationale
+
+The datasculptures portfolio standard is 10 MB per input file. EDM
+requires a higher cap for embedding matrices because the primary input
+is a dense numeric array:
+
+| Corpus size | Dimensions | dtype   | File size |
+|-------------|-----------|---------|-----------|
+| 1,000       | 300       | float32 | ~1.2 MB   |
+| 10,000      | 768       | float32 | ~30 MB    |
+| 50,000      | 768       | float32 | ~150 MB   |
+| 100,000     | 1536      | float32 | ~600 MB   |
+
+EDM sets the embedding file cap at **50 MB** — sufficient for corpora
+up to ~16K items at 768 dimensions. Users with larger corpora should
+pre-sample before embedding. Text input files (CSV headers, labels,
+configs) retain the portfolio-standard 10 MB cap.
+
+The cap is checked via `path.stat().st_size` before any `open()` or
+`numpy.load()` call. Violations exit with code 3.
+
+---
+
+## Metric battery (summary)
+
+| # | Metric | Module | Phase |
+|---|--------|--------|-------|
+| 1 | Neighborhood stability (Jaccard) | neighborhood.py | 1 |
+| 2 | Neighborhood rank correlation (Spearman) | neighborhood.py | 1 |
+| 3 | Distance distribution shift (KS) | distance.py | 2 |
+| 4 | Global geometry (Mantel correlation) | distance.py | 2 |
+| 5 | Cluster membership stability (HDBSCAN + ARI) | cluster.py | 3 |
+| 6 | Hubness shift (N_k correlation) | hubness.py | 3 |
+
+Severity thresholds are configurable via `.edm.toml`. The overall
+severity is the worst individual metric severity.
+
+---
+
+## Phase plan
+
+| Phase | Name | Key deliverables | Version |
+|-------|------|-------------------|---------|
+| 0 | Scaffolding | Repo structure, pyproject.toml, smoke tests, CI baseline | 0.1.0 |
+| 1 | Neighborhood metrics | Loaders, validation, k-NN, Jaccard, Spearman, text output, `compare` + `quick` | 0.2.0 |
+| 2 | Distribution + severity | Sampling, KS shift, Mantel, severity module, JSON output, config | 0.3.0 |
+| 3 | Cluster + hubs | HDBSCAN, ARI, per-cluster stability, hubness N_k, skip flags | 0.4.0 |
+| 4 | Regions + reporting | Labels, metadata, drift regions, markdown output, recommendations | 0.5.0 |
+| 5 | Polish + release | Edge cases, performance profiling, docs, PyPI packaging | 1.0.0 |
+
+Detailed requirements for each phase are in `docs/edm-phase-N.md`.
+
+---
+
+## Future considerations (not in any current phase)
+
+- **Sculpture export**: convert the drift map to OBJ/STL geometry
+  (consistent with TBM, DTS, ISD sculpture outputs). Design will be
+  informed by Phase 4 region analysis.
+- **Multi-model comparison**: rank N candidate models pairwise.
+  The comparison tool is the correct primitive; wrapper composes it.
+- **RQB integration**: use reduction quality as an additional drift signal.
+- **Continuous monitoring**: scheduled drift checks. EDM is batch-first;
+  monitoring wraps it.
+
+---
+
+## Session startup checklist (every session)
+
+1. Read this file.
+2. Check `## Current state` to know where we are.
+3. Run `pytest` — confirm the baseline is clean before touching anything.
+4. Run `ruff check src/ tests/` — confirm zero warnings.
+5. Confirm you are on the correct feature branch (`git branch`).
+6. Then proceed with the next step in the active phase.
+
+---
+
+## Session handoff template
+
+After each session, update `## Current state` above and append:
+
+```markdown
+## Session N — [date]
+### Branch: feature/phase-N-name
+### Completed:
+- [ ] item
+### Tests added:
+- [ ] count
+### Coverage: XX%
+### Open issues:
+- [ ] issue
+### Next session starts at:
+- [ ] task
+```
+
+---
+
+*Embedding Drift Monitor — datasculptures.com*
