@@ -1,8 +1,10 @@
 """Input validation and shape checking for embedding matrix pairs."""
 
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 
 class ShapeMismatchError(ValueError):
@@ -39,8 +41,8 @@ class ValidationReport:
 
 
 def validate_embedding_pair(
-    embeddings_a: np.ndarray,
-    embeddings_b: np.ndarray,
+    embeddings_a: npt.NDArray[Any],
+    embeddings_b: npt.NDArray[Any],
 ) -> ValidationReport:
     """Validate two embedding matrices for comparability.
 
@@ -118,7 +120,7 @@ def validate_embedding_pair(
     )
 
 
-def _assert_2d_nonempty(arr: np.ndarray, label: str) -> None:
+def _assert_2d_nonempty(arr: npt.NDArray[Any], label: str) -> None:
     """Assert that an array is 2D and non-empty.
 
     Args:

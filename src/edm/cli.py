@@ -6,10 +6,14 @@ from pathlib import Path
 import click
 
 from edm import __version__
+from edm.analysis.severity import aggregate_severity, classify_severity
+from edm.config.thresholds import load_thresholds
 from edm.core.knn import compute_knn, compute_knn_multi_k
+from edm.core.sampling import sample_indices
 from edm.core.validation import DegenerateInputError, ShapeMismatchError, validate_embedding_pair
-from edm.io.exporters import _jaccard_band, format_text_report
+from edm.io.exporters import ReportData, _jaccard_band, format_json_report, format_text_report
 from edm.io.loaders import load_embeddings
+from edm.metrics.distance import compute_distance_distribution_shift, compute_global_geometry
 from edm.metrics.neighborhood import compute_neighborhood_metrics
 
 _EXIT_GENERAL = 1
@@ -92,12 +96,61 @@ def main() -> None:
     is_flag=True,
     help="Suppress progress output to stderr.",
 )
+@click.option(
+    "--format",
+    "output_format",
+    type=click.Choice(["text", "json"]),
+    default="text",
+    show_default=True,
+    help="Output format.",
+)
+@click.option(
+    "--sample-size",
+    default=5000,
+    show_default=True,
+    help="Maximum number of pairs for distance metrics.",
+)
+@click.option(
+    "--seed",
+    default=0,
+    show_default=True,
+    help="RNG seed for deterministic pair sampling.",
+)
+@click.option(
+    "--include-per-point",
+    is_flag=True,
+    help="Include per-point arrays in JSON output.",
+)
+@click.option(
+    "--config",
+    "config_path",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Path to a TOML config file with custom severity thresholds.",
+)
+@click.option(
+    "--no-distance",
+    is_flag=True,
+    help="Skip the KS distance distribution metric.",
+)
+@click.option(
+    "--no-geometry",
+    is_flag=True,
+    help="Skip the Mantel global geometry metric.",
+)
 def compare(
     embeddings_a: str,
     embeddings_b: str,
     k_values_str: str,
     output_path: str | None,
     quiet: bool,
+    output_format: str,
+    sample_size: int,
+    seed: int,
+    include_per_point: bool,
+    config_path: str | None,
+    no_distance: bool,
+    no_geometry: bool,
 ) -> None:
     """Compare two embedding matrices and report drift metrics."""
     try:
@@ -111,11 +164,13 @@ def compare(
         out = Path(output_path)
         if out.exists():
             click.echo(
-                f"Error: Output file '{out.name}' already exists. "
-                f"Remove it first (--force not supported in Phase 1).",
+                f"Error: Output file '{out.name}' already exists. Remove it first.",
                 err=True,
             )
             sys.exit(_EXIT_INVALID)
+
+    # Load thresholds (operator-supplied config, exempt from traversal guard)
+    thresholds = load_thresholds(Path(config_path) if config_path is not None else None)
 
     try:
         _emit("Loading embeddings...", quiet)
@@ -140,20 +195,77 @@ def compare(
         knn_b = compute_knn_multi_k(b_arr, k_values)
 
         _emit("Computing neighbourhood metrics...", quiet)
-        results = {
+        neighborhood_results = {
             k: compute_neighborhood_metrics(knn_a[k], knn_b[k]) for k in k_values
         }
 
+        distance_metrics = None
+        geometry_metrics = None
+
+        if not no_distance or not no_geometry:
+            _emit("Sampling pairs for distance metrics...", quiet)
+            sampling = sample_indices(n_items, max_pairs=sample_size, seed=seed)
+
+            if not no_distance:
+                _emit("Computing distance distribution shift (KS)...", quiet)
+                distance_metrics = compute_distance_distribution_shift(
+                    a_arr, b_arr, sampling
+                )
+
+            if not no_geometry:
+                _emit("Computing global geometry (Mantel)...", quiet)
+                geometry_metrics = compute_global_geometry(a_arr, b_arr, sampling)
+
+        # Classify severities
+        metric_severities: dict[str, object] = {}
+        # Use the largest k for neighbourhood severity
+        k_sev = sorted(neighborhood_results)[-1]
+        nm = neighborhood_results[k_sev]
+        if "jaccard" in thresholds:
+            metric_severities["jaccard"] = classify_severity(
+                nm.jaccard_mean, thresholds["jaccard"]
+            )
+        rank_r = nm.rank_correlation_mean
+        if "rank_correlation" in thresholds and rank_r == rank_r:  # NaN check
+            metric_severities["rank_correlation"] = classify_severity(
+                rank_r, thresholds["rank_correlation"]
+            )
+        if distance_metrics is not None and "ks_statistic" in thresholds:
+            metric_severities["ks_statistic"] = classify_severity(
+                distance_metrics.ks_statistic, thresholds["ks_statistic"]
+            )
+        if geometry_metrics is not None and "mantel_r" in thresholds:
+            metric_severities["mantel_r"] = classify_severity(
+                geometry_metrics.mantel_r, thresholds["mantel_r"]
+            )
+
+        from edm.analysis.severity import Severity
+
+        typed_severities: dict[str, Severity] = {
+            k: v for k, v in metric_severities.items() if isinstance(v, Severity)
+        }
+        overall = aggregate_severity(list(typed_severities.values()))
+
         _emit("Generating report...", quiet)
-        text = format_text_report(
-            results=results,
+        report_data = ReportData(
             embeddings_a_path=Path(embeddings_a).name,
             embeddings_b_path=Path(embeddings_b).name,
             n_items=report.n_items,
             dim_a=report.dim_a,
             dim_b=report.dim_b,
             warnings=report.warnings,
+            neighborhood_results=neighborhood_results,
+            distance_metrics=distance_metrics,
+            geometry_metrics=geometry_metrics,
+            overall_severity=overall,
+            metric_severities=typed_severities,
+            include_per_point=include_per_point,
         )
+
+        if output_format == "json":
+            text = format_json_report(report_data)
+        else:
+            text = format_text_report(report_data)
 
     except FileNotFoundError as exc:
         click.echo(f"Error: {exc}", err=True)
