@@ -1,10 +1,15 @@
-"""Report formatters: text and JSON output for EDM drift reports."""
+"""Report formatters: text, JSON, and Markdown output for EDM drift reports."""
 
 import json
 import textwrap
 from dataclasses import dataclass, field
+from datetime import date
 
+from edm import __version__ as _edm_version
+from edm.analysis.drift_regions import DriftRegionAnalysis
+from edm.analysis.recommendations import Recommendation
 from edm.analysis.severity import Severity
+from edm.io.labels import LabelData
 from edm.metrics.cluster import ClusterStabilityMetrics
 from edm.metrics.distance import DistanceDistributionMetrics, GlobalGeometryMetrics
 from edm.metrics.hubness import HubnessMetrics
@@ -34,8 +39,11 @@ class ReportData:
         geometry_metrics: Mantel geometry result, or None if skipped.
         cluster_metrics: HDBSCAN cluster stability result, or None if skipped.
         hubness_metrics: Hubness N_k shift result, or None if skipped.
+        region_analysis: Per-region drift breakdown, or None if no labels provided.
+        recommendation: Deployment recommendation, or None if not computed.
+        label_data: Label metadata, or None if no labels were provided.
         overall_severity: Aggregated worst-case severity, or None if not classified.
-        metric_severities: Per-metric severity dict, or None if not classified.
+        metric_severities: Per-metric severity dict.
         include_per_point: Whether per-point arrays are included in JSON output.
     """
 
@@ -50,6 +58,9 @@ class ReportData:
     geometry_metrics: GlobalGeometryMetrics | None = None
     cluster_metrics: ClusterStabilityMetrics | None = None
     hubness_metrics: HubnessMetrics | None = None
+    region_analysis: DriftRegionAnalysis | None = None
+    recommendation: Recommendation | None = None
+    label_data: LabelData | None = None
     overall_severity: Severity | None = None
     metric_severities: dict[str, Severity] = field(default_factory=dict)
     include_per_point: bool = False
@@ -79,6 +90,20 @@ def _jaccard_band(value: float) -> str:
 def _rank_band(value: float) -> str:
     """Return the drift severity label for a rank correlation mean value."""
     return _band(value, _RANK_BANDS)
+
+
+def _escape_markdown(text: str) -> str:
+    """Escape markdown-special characters in user-supplied text.
+
+    Args:
+        text: Raw user-supplied string (label, metadata value, etc.).
+
+    Returns:
+        A string safe for inclusion in a markdown document.
+    """
+    for char in r"\`*_{}[]()#+-.!|":
+        text = text.replace(char, f"\\{char}")
+    return text
 
 
 def _interpretation(metrics_k10: NeighborhoodMetrics) -> str:
@@ -267,6 +292,29 @@ def format_text_report(report: ReportData) -> str:
             a(f"  Severity:     {report.metric_severities['hubness_correlation']}")
         a("")
 
+    # Drift regions section
+    if report.region_analysis is not None:
+        ra = report.region_analysis
+        a(_DIVIDER)
+        a(f"  Drift Regions (k={ra.primary_k})  —  {ra.n_affected} of {ra.n_regions} affected")
+        a(_DIVIDER)
+        a("")
+        hdr = f"  {'Region':<30}  {'Items':>6}  {'Jaccard':>8}  {'Rank r':>8}  {'Sev'}"
+        a(hdr)
+        a("  " + "-" * (len(hdr) - 2))
+        for r in ra.regions:
+            label_trunc = r.label[:30]
+            rc_str = (
+                "      N/A"
+                if r.rank_correlation_mean != r.rank_correlation_mean
+                else f"{r.rank_correlation_mean:8.4f}"
+            )
+            a(
+                f"  {label_trunc:<30}  {r.n_items:>6,}  "
+                f"{r.jaccard_mean:8.4f}  {rc_str}  {r.severity}"
+            )
+        a("")
+
     # Interpretation
     a(_DIVIDER)
     a("  Interpretation")
@@ -278,6 +326,18 @@ def format_text_report(report: ReportData) -> str:
     for para in textwrap.wrap(interp, width=60):
         a(para)
     a("")
+
+    # Recommendation section
+    if report.recommendation is not None:
+        rec = report.recommendation
+        a(_DIVIDER)
+        a(f"  Recommendation: {rec.action}")
+        a(_DIVIDER)
+        a("")
+        for para in textwrap.wrap(rec.details, width=60):
+            a(para)
+        a("")
+
     a(_SEPARATOR)
 
     return "\n".join(lines)
@@ -365,7 +425,7 @@ def format_json_report(report: ReportData) -> str:
             metrics["hubness_shift"]["nk_b"] = hm.nk_b.tolist()  # type: ignore[index]
 
     doc: dict[str, object] = {
-        "version": "3.0",
+        "version": "4.0",
         "reference": report.embeddings_a_path,
         "candidate": report.embeddings_b_path,
         "corpus": {
@@ -381,6 +441,212 @@ def format_json_report(report: ReportData) -> str:
         "metrics": metrics,
     }
 
+    if report.region_analysis is not None:
+        ra = report.region_analysis
+        doc["regions"] = {
+            "primary_k": ra.primary_k,
+            "n_regions": ra.n_regions,
+            "n_affected": ra.n_affected,
+            "most_affected_label": ra.most_affected_label,
+            "details": [
+                {
+                    "label": r.label,
+                    "n_items": r.n_items,
+                    "jaccard_mean": r.jaccard_mean,
+                    "rank_correlation_mean": _nan_to_none(r.rank_correlation_mean),
+                    "severity": str(r.severity),
+                }
+                for r in ra.regions
+            ],
+        }
+
+    if report.recommendation is not None:
+        rec = report.recommendation
+        doc["recommendation"] = {
+            "action": rec.action,
+            "summary": rec.summary,
+            "details": rec.details,
+            "affected_regions": rec.affected_regions,
+        }
+
     return json.dumps(doc, indent=2, allow_nan=False)
 
 
+def format_markdown_report(report: ReportData) -> str:
+    """Format a complete drift report as a Markdown document.
+
+    Follows the datasculptures document format with a metadata table,
+    per-metric sections with severity indicators, optional region analysis,
+    recommendation, and methodology footer.
+
+    Args:
+        report: ReportData containing all metric results and metadata.
+
+    Returns:
+        A Markdown string suitable for sharing as a standalone document.
+    """
+    lines: list[str] = []
+    a = lines.append
+
+    overall_str = str(report.overall_severity) if report.overall_severity is not None else "—"
+    rec_action = report.recommendation.action if report.recommendation is not None else "—"
+
+    # Title and metadata table
+    a("# Embedding Drift Monitor — Report")
+    a("")
+    a("| Field | Value |")
+    a("|-------|-------|")
+    a(f"| Reference | {_escape_markdown(report.embeddings_a_path)} |")
+    a(f"| Candidate | {_escape_markdown(report.embeddings_b_path)} |")
+    a(f"| Corpus size | {report.n_items:,} items |")
+    a(f"| Dimensions | A={report.dim_a}, B={report.dim_b} |")
+    a(f"| EDM version | {_edm_version} |")
+    a(f"| Date | {date.today().isoformat()} |")
+    a("")
+
+    # Overall summary
+    a(f"## Overall: {overall_str} — {rec_action}")
+    a("")
+    if report.recommendation is not None:
+        a(report.recommendation.details)
+    a("")
+
+    # Neighbourhood stability table
+    a("## Neighbourhood Stability")
+    a("")
+    a("| k | Jaccard mean | Severity |")
+    a("|---|-------------|----------|")
+    for k in sorted(report.neighborhood_results):
+        m = report.neighborhood_results[k]
+        sev = report.metric_severities.get("jaccard", "—")
+        a(f"| {k} | {m.jaccard_mean:.4f} | {sev} |")
+    a("")
+
+    # Neighbourhood rank correlation table
+    a("## Neighbourhood Rank Correlation")
+    a("")
+    a("| k | Spearman mean | Severity |")
+    a("|---|--------------|----------|")
+    for k in sorted(report.neighborhood_results):
+        m = report.neighborhood_results[k]
+        rc_str = (
+            "UNDEFINED"
+            if m.rank_correlation_mean != m.rank_correlation_mean
+            else f"{m.rank_correlation_mean:.4f}"
+        )
+        sev = report.metric_severities.get("rank_correlation", "—")
+        a(f"| {k} | {rc_str} | {sev} |")
+    a("")
+
+    # Distance distribution
+    if report.distance_metrics is not None:
+        dm = report.distance_metrics
+        ks_sev = report.metric_severities.get("ks_statistic", "—")
+        a("## Distance Distribution")
+        a("")
+        a("| Metric | Value | Severity |")
+        a("|--------|-------|----------|")
+        a(f"| KS statistic | {dm.ks_statistic:.4f} | {ks_sev} |")
+        a(f"| p-value | {dm.ks_pvalue:.4f} | — |")
+        pairs_note = " (sampled)" if dm.was_truncated else ""
+        a(f"| Pairs used | {dm.n_pairs_sampled:,}{pairs_note} | — |")
+        a("")
+
+    # Global geometry
+    if report.geometry_metrics is not None:
+        gm = report.geometry_metrics
+        mr_sev = report.metric_severities.get("mantel_r", "—")
+        a("## Global Geometry")
+        a("")
+        a(f"Mantel correlation: {gm.mantel_r:.4f} — **{mr_sev}**")
+        a("")
+        pairs_note = " (sampled)" if gm.was_truncated else ""
+        a(f"p-value: {gm.mantel_pvalue:.4f} · Pairs: {gm.n_pairs_sampled:,}{pairs_note}")
+        a("")
+
+    # Cluster membership
+    if report.cluster_metrics is not None:
+        cm = report.cluster_metrics
+        ari_sev = report.metric_severities.get("cluster_ari", "—")
+        a("## Cluster Membership")
+        a("")
+        a(f"Adjusted Rand Index: {cm.ari:.4f} — **{ari_sev}**")
+        a("")
+        n_cl_a, n_no_a = cm.cluster_info_a.n_clusters, cm.cluster_info_a.n_noise
+        n_cl_b, n_no_b = cm.cluster_info_b.n_clusters, cm.cluster_info_b.n_noise
+        a(f"Reference: {n_cl_a} clusters ({n_no_a} noise). "
+          f"Candidate: {n_cl_b} clusters ({n_no_b} noise).")
+        a("")
+
+    # Hubness
+    if report.hubness_metrics is not None:
+        hm = report.hubness_metrics
+        hub_sev = report.metric_severities.get("hubness_correlation", "—")
+        corr_str = (
+            "UNDEFINED"
+            if hm.hubness_correlation != hm.hubness_correlation
+            else f"{hm.hubness_correlation:.4f}"
+        )
+        a("## Hubness")
+        a("")
+        a(f"Hub correlation (k={hm.k}): {corr_str} — **{hub_sev}**")
+        a("")
+        a(f"Skewness — reference: {hm.skewness_a:.4f} · candidate: {hm.skewness_b:.4f}")
+        a("")
+
+    # Drift regions
+    if report.region_analysis is not None:
+        ra = report.region_analysis
+        a("## Drift Regions")
+        a("")
+        a(f"| Region | Items | Jaccard (k={ra.primary_k}) | Rank corr. | Severity |")
+        a("|--------|-------|---------------|------------|----------|")
+        for r in ra.regions:
+            rc_str = (
+                "N/A"
+                if r.rank_correlation_mean != r.rank_correlation_mean
+                else f"{r.rank_correlation_mean:.4f}"
+            )
+            a(
+                f"| {_escape_markdown(r.label)} "
+                f"| {r.n_items:,} "
+                f"| {r.jaccard_mean:.4f} "
+                f"| {rc_str} "
+                f"| {r.severity} |"
+            )
+        a("")
+        a(f"{ra.n_affected} of {ra.n_regions} regions show elevated drift.")
+        a("")
+
+    # Recommendation
+    if report.recommendation is not None:
+        rec = report.recommendation
+        a("## Recommendation")
+        a("")
+        a(f"**{rec.action}**")
+        a("")
+        a(rec.details)
+        if rec.affected_regions:
+            a("")
+            escaped = [_escape_markdown(lbl) for lbl in rec.affected_regions]
+            a("Affected regions: " + ", ".join(f"'{e}'" for e in escaped))
+        a("")
+
+    # Methodology
+    a("## Methodology")
+    a("")
+    a(
+        "EDM computes a six-metric battery comparing local neighbourhood structure, "
+        "pairwise distance distributions, cluster membership, global geometry, and "
+        "hub centrality between two embedding spaces over the same corpus. "
+        "Severity thresholds are configurable via `.edm.toml`. "
+        "For full methodology, see the EDM documentation at datasculptures.com."
+    )
+    a("")
+
+    # Footer
+    a("---")
+    a("")
+    a(f"*Generated by EDM v{_edm_version} — datasculptures.com*")
+
+    return "\n".join(lines)

@@ -6,7 +6,6 @@ import pytest
 from edm.core.knn import KNNResult, compute_knn
 from edm.metrics.hubness import HubnessMetrics, _compute_nk, compute_hubness_shift
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

@@ -11,7 +11,6 @@ from edm.metrics.cluster import (
     discover_clusters,
 )
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -65,7 +64,7 @@ def test_discover_clusters_n_clusters_consistent() -> None:
     """n_clusters matches the number of unique non-noise labels."""
     data = _blobs()
     result = discover_clusters(data, min_cluster_size=5)
-    n_unique = len([l for l in np.unique(result.labels).tolist() if l >= 0])
+    n_unique = len([lbl for lbl in np.unique(result.labels).tolist() if lbl >= 0])
     assert result.n_clusters == n_unique
 
 

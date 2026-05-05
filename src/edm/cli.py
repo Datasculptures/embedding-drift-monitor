@@ -1,22 +1,39 @@
 """Command-line interface for EDM — orchestration only."""
 
+import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import click
+import numpy as np
 
 from edm import __version__
-from edm.analysis.severity import aggregate_severity, classify_severity
+from edm.analysis.drift_regions import DriftRegionAnalysis, RegionMetrics, compute_drift_regions
+from edm.analysis.recommendations import Recommendation, generate_recommendation
+from edm.analysis.severity import Severity, aggregate_severity, classify_severity
 from edm.config.thresholds import load_thresholds
 from edm.core.knn import compute_knn, compute_knn_multi_k
 from edm.core.sampling import sample_indices
 from edm.core.validation import DegenerateInputError, ShapeMismatchError, validate_embedding_pair
-from edm.io.exporters import ReportData, _jaccard_band, format_json_report, format_text_report
+from edm.io.exporters import (
+    ReportData,
+    _jaccard_band,
+    format_json_report,
+    format_markdown_report,
+    format_text_report,
+)
+from edm.io.labels import LabelData, build_label_data, load_labels, load_metadata
 from edm.io.loaders import load_embeddings
-from edm.metrics.cluster import compute_cluster_stability
-from edm.metrics.distance import compute_distance_distribution_shift, compute_global_geometry
-from edm.metrics.hubness import compute_hubness_shift
-from edm.metrics.neighborhood import compute_neighborhood_metrics
+from edm.metrics.cluster import ClusterInfo, ClusterStabilityMetrics, compute_cluster_stability
+from edm.metrics.distance import (
+    DistanceDistributionMetrics,
+    GlobalGeometryMetrics,
+    compute_distance_distribution_shift,
+    compute_global_geometry,
+)
+from edm.metrics.hubness import HubnessMetrics, compute_hubness_shift
+from edm.metrics.neighborhood import NeighborhoodMetrics, compute_neighborhood_metrics
 
 _EXIT_GENERAL = 1
 _EXIT_INVALID = 2
@@ -67,6 +84,201 @@ def _emit(message: str, quiet: bool) -> None:
         click.echo(message, err=True)
 
 
+def _write_output(text: str, output_path: str | None, quiet: bool) -> None:
+    """Write formatted output to a file or stdout.
+
+    Args:
+        text: The formatted report string.
+        output_path: File path to write to, or None for stdout.
+        quiet: Suppresses the confirmation message when writing to a file.
+    """
+    if output_path is not None:
+        Path(output_path).write_text(text, encoding="utf-8")
+        _emit(f"Report written to {Path(output_path).name}.", quiet)
+    else:
+        click.echo(text)
+
+
+def _json_to_report_data(doc: dict[str, Any]) -> ReportData:
+    """Reconstruct a ReportData from a parsed EDM JSON document.
+
+    Best-effort reconstruction: fields not present in the JSON (e.g. cluster
+    labels arrays) are replaced with empty numpy arrays or None. Per-point
+    arrays are reconstructed when present.
+
+    Args:
+        doc: Parsed JSON dict from a previous `edm compare --format json` run.
+
+    Returns:
+        A ReportData suitable for passing to any format function.
+
+    Raises:
+        ValueError: If the document is missing required top-level keys.
+    """
+    try:
+        corpus = doc["corpus"]
+        metrics = doc["metrics"]
+        neighborhood_raw = metrics["neighborhood"]
+    except KeyError as exc:
+        raise ValueError(f"JSON results file is missing required key: {exc}") from exc
+
+    # Reconstruct NeighborhoodMetrics
+    neighborhood_results: dict[int, NeighborhoodMetrics] = {}
+    for k_str, entry in neighborhood_raw.get("results", {}).items():
+        k = int(k_str)
+        j_pp_raw = entry.get("jaccard_per_point", [])
+        rc_pp_raw = entry.get("rank_correlation_per_point", [])
+        j_pp = np.array(j_pp_raw, dtype=np.float64)
+        rc_pp = np.array(
+            [float("nan") if v is None else float(v) for v in rc_pp_raw],
+            dtype=np.float64,
+        )
+        rc_mean_raw = entry.get("rank_correlation_mean")
+        rc_std_raw = entry.get("rank_correlation_std")
+        neighborhood_results[k] = NeighborhoodMetrics(
+            k=k,
+            jaccard_mean=float(entry["jaccard_mean"]),
+            jaccard_std=float(entry["jaccard_std"]),
+            jaccard_per_point=j_pp,
+            rank_correlation_mean=(
+                float("nan") if rc_mean_raw is None else float(rc_mean_raw)
+            ),
+            rank_correlation_std=(
+                float("nan") if rc_std_raw is None else float(rc_std_raw)
+            ),
+            rank_correlation_per_point=rc_pp,
+            rank_correlation_n_defined=int(entry.get("rank_correlation_n_defined", 0)),
+        )
+
+    # Reconstruct optional metric objects
+    distance_metrics: DistanceDistributionMetrics | None = None
+    dd = metrics.get("distance_distribution")
+    if dd is not None:
+        distance_metrics = DistanceDistributionMetrics(
+            ks_statistic=float(dd["ks_statistic"]),
+            ks_pvalue=float(dd["ks_pvalue"]),
+            n_pairs_sampled=int(dd["n_pairs_sampled"]),
+            was_truncated=bool(dd["was_truncated"]),
+        )
+
+    geometry_metrics: GlobalGeometryMetrics | None = None
+    gg = metrics.get("global_geometry")
+    if gg is not None:
+        geometry_metrics = GlobalGeometryMetrics(
+            mantel_r=float(gg["mantel_r"]),
+            mantel_pvalue=float(gg["mantel_pvalue"]),
+            n_pairs_sampled=int(gg["n_pairs_sampled"]),
+            was_truncated=bool(gg["was_truncated"]),
+        )
+
+    cluster_metrics: ClusterStabilityMetrics | None = None
+    cs = metrics.get("cluster_stability")
+    if cs is not None:
+        empty_labels = np.empty(0, dtype=np.int64)
+        info_a = ClusterInfo(
+            n_clusters=int(cs["n_clusters_a"]),
+            n_noise=int(cs["n_noise_a"]),
+            labels=empty_labels,
+        )
+        info_b = ClusterInfo(
+            n_clusters=int(cs["n_clusters_b"]),
+            n_noise=int(cs["n_noise_b"]),
+            labels=empty_labels,
+        )
+        per_stab_raw = cs.get("per_cluster_stability") or []
+        cluster_metrics = ClusterStabilityMetrics(
+            ari=float(cs["ari"]),
+            cluster_info_a=info_a,
+            cluster_info_b=info_b,
+            min_cluster_size=int(cs["min_cluster_size"]),
+            per_cluster_stability=np.array(per_stab_raw, dtype=np.float64),
+        )
+
+    hubness_metrics: HubnessMetrics | None = None
+    hs = metrics.get("hubness_shift")
+    if hs is not None:
+        hc_raw = hs.get("hubness_correlation")
+        hp_raw = hs.get("hubness_pvalue")
+        nk_a_raw = hs.get("nk_a", [])
+        nk_b_raw = hs.get("nk_b", [])
+        hubness_metrics = HubnessMetrics(
+            hubness_correlation=(
+                float("nan") if hc_raw is None else float(hc_raw)
+            ),
+            hubness_pvalue=float("nan") if hp_raw is None else float(hp_raw),
+            nk_a=np.array(nk_a_raw, dtype=np.int64),
+            nk_b=np.array(nk_b_raw, dtype=np.int64),
+            k=int(hs["k"]),
+            skewness_a=float(hs["skewness_a"]),
+            skewness_b=float(hs["skewness_b"]),
+        )
+
+    # Reconstruct region analysis
+    region_analysis: DriftRegionAnalysis | None = None
+    reg = doc.get("regions")
+    if reg is not None:
+        regions = [
+            RegionMetrics(
+                label=str(r["label"]),
+                n_items=int(r["n_items"]),
+                jaccard_mean=float(r["jaccard_mean"]),
+                rank_correlation_mean=(
+                    float("nan")
+                    if r.get("rank_correlation_mean") is None
+                    else float(r["rank_correlation_mean"])
+                ),
+                severity=Severity(r["severity"]),
+            )
+            for r in reg.get("details", [])
+        ]
+        region_analysis = DriftRegionAnalysis(
+            regions=regions,
+            primary_k=int(reg["primary_k"]),
+            n_regions=int(reg["n_regions"]),
+            n_affected=int(reg["n_affected"]),
+            most_affected_label=reg.get("most_affected_label"),
+        )
+
+    # Reconstruct recommendation
+    recommendation: Recommendation | None = None
+    rec = doc.get("recommendation")
+    if rec is not None:
+        recommendation = Recommendation(
+            action=str(rec["action"]),
+            summary=str(rec["summary"]),
+            details=str(rec["details"]),
+            affected_regions=list(rec.get("affected_regions", [])),
+        )
+
+    # Reconstruct severities
+    overall_sev_raw = doc.get("overall_severity")
+    overall_severity: Severity | None = (
+        Severity(overall_sev_raw) if overall_sev_raw is not None else None
+    )
+    metric_severities: dict[str, Severity] = {
+        k: Severity(v) for k, v in doc.get("metric_severities", {}).items()
+    }
+
+    return ReportData(
+        embeddings_a_path=str(doc.get("reference", "")),
+        embeddings_b_path=str(doc.get("candidate", "")),
+        n_items=int(corpus.get("n_items", 0)),
+        dim_a=int(corpus.get("dim_a", 0)),
+        dim_b=int(corpus.get("dim_b", 0)),
+        warnings=list(doc.get("warnings", [])),
+        neighborhood_results=neighborhood_results,
+        distance_metrics=distance_metrics,
+        geometry_metrics=geometry_metrics,
+        cluster_metrics=cluster_metrics,
+        hubness_metrics=hubness_metrics,
+        region_analysis=region_analysis,
+        recommendation=recommendation,
+        overall_severity=overall_severity,
+        metric_severities=metric_severities,
+        include_per_point=False,
+    )
+
+
 @click.group()
 @click.version_option(version=__version__, prog_name="edm")
 def main() -> None:
@@ -99,9 +311,10 @@ def main() -> None:
     help="Suppress progress output to stderr.",
 )
 @click.option(
+    "-f",
     "--format",
     "output_format",
-    type=click.Choice(["text", "json"]),
+    type=click.Choice(["text", "json", "markdown"], case_sensitive=False),
     default="text",
     show_default=True,
     help="Output format.",
@@ -156,6 +369,22 @@ def main() -> None:
     show_default=True,
     help="Minimum cluster size for HDBSCAN (must be >= 2).",
 )
+@click.option(
+    "-l",
+    "--labels",
+    "labels_path",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Labels file (one label per line, matching embedding row order).",
+)
+@click.option(
+    "-m",
+    "--metadata",
+    "metadata_path",
+    type=click.Path(exists=True, dir_okay=False),
+    default=None,
+    help="Metadata file (CSV or JSON) for enriched reporting.",
+)
 def compare(
     embeddings_a: str,
     embeddings_b: str,
@@ -172,6 +401,8 @@ def compare(
     no_clusters: bool,
     no_hubs: bool,
     min_cluster_size: int,
+    labels_path: str | None,
+    metadata_path: str | None,
 ) -> None:
     """Compare two embedding matrices and report drift metrics."""
     try:
@@ -180,7 +411,6 @@ def compare(
         click.echo(f"Error: {exc}", err=True)
         sys.exit(_EXIT_INVALID)
 
-    # Validate output path before doing any work
     if output_path is not None:
         out = Path(output_path)
         if out.exists():
@@ -190,7 +420,6 @@ def compare(
             )
             sys.exit(_EXIT_INVALID)
 
-    # Load thresholds (operator-supplied config, exempt from traversal guard)
     thresholds = load_thresholds(Path(config_path) if config_path is not None else None)
 
     try:
@@ -199,9 +428,9 @@ def compare(
         b_arr = load_embeddings(embeddings_b)
 
         _emit("Validating...", quiet)
-        report = validate_embedding_pair(a_arr, b_arr)
+        val_report = validate_embedding_pair(a_arr, b_arr)
 
-        n_items = report.n_items
+        n_items = val_report.n_items
         k_max = max(k_values)
         if k_max >= n_items:
             click.echo(
@@ -250,9 +479,19 @@ def compare(
             k_hub = sorted(knn_a)[-1]
             hubness_metrics = compute_hubness_shift(knn_a[k_hub], knn_b[k_hub])
 
+        # Load labels and metadata
+        label_data: LabelData | None = None
+        if labels_path is not None:
+            _emit("Loading labels...", quiet)
+            raw_labels = load_labels(labels_path, expected_n=n_items)
+            meta: dict[str, Any] | None = None
+            if metadata_path is not None:
+                _emit("Loading metadata...", quiet)
+                meta = load_metadata(metadata_path, expected_n=n_items)
+            label_data = build_label_data(raw_labels, metadata=meta)
+
         # Classify severities
         metric_severities: dict[str, object] = {}
-        # Use the largest k for neighbourhood severity
         k_sev = sorted(neighborhood_results)[-1]
         nm = neighborhood_results[k_sev]
         if "jaccard" in thresholds:
@@ -286,26 +525,44 @@ def compare(
                 hub_corr, thresholds["hubness_correlation"]
             )
 
-        from edm.analysis.severity import Severity
-
         typed_severities: dict[str, Severity] = {
             k: v for k, v in metric_severities.items() if isinstance(v, Severity)
         }
         overall = aggregate_severity(list(typed_severities.values()))
 
+        # Region analysis
+        region_analysis: DriftRegionAnalysis | None = None
+        if label_data is not None:
+            _emit("Computing drift regions...", quiet)
+            k_region = 10 if 10 in neighborhood_results else sorted(neighborhood_results)[0]
+            region_analysis = compute_drift_regions(
+                label_data.labels,
+                neighborhood_results[k_region],
+                thresholds,
+                primary_k=k_region,
+            )
+
+        # Recommendation (always generated)
+        recommendation = generate_recommendation(
+            overall, typed_severities, region_analysis
+        )
+
         _emit("Generating report...", quiet)
         report_data = ReportData(
             embeddings_a_path=Path(embeddings_a).name,
             embeddings_b_path=Path(embeddings_b).name,
-            n_items=report.n_items,
-            dim_a=report.dim_a,
-            dim_b=report.dim_b,
-            warnings=report.warnings,
+            n_items=val_report.n_items,
+            dim_a=val_report.dim_a,
+            dim_b=val_report.dim_b,
+            warnings=val_report.warnings,
             neighborhood_results=neighborhood_results,
             distance_metrics=distance_metrics,
             geometry_metrics=geometry_metrics,
             cluster_metrics=cluster_metrics,
             hubness_metrics=hubness_metrics,
+            region_analysis=region_analysis,
+            recommendation=recommendation,
+            label_data=label_data,
             overall_severity=overall,
             metric_severities=typed_severities,
             include_per_point=include_per_point,
@@ -313,6 +570,8 @@ def compare(
 
         if output_format == "json":
             text = format_json_report(report_data)
+        elif output_format == "markdown":
+            text = format_markdown_report(report_data)
         else:
             text = format_text_report(report_data)
 
@@ -329,11 +588,7 @@ def compare(
         click.echo(f"Error: {exc}", err=True)
         sys.exit(_EXIT_INVALID)
 
-    if output_path is not None:
-        Path(output_path).write_text(text, encoding="utf-8")
-        _emit(f"Report written to {Path(output_path).name}.", quiet)
-    else:
-        click.echo(text)
+    _write_output(text, output_path, quiet)
 
 
 @main.command()
@@ -344,11 +599,11 @@ def quick(embeddings_a: str, embeddings_b: str) -> None:
     try:
         a_arr = load_embeddings(embeddings_a)
         b_arr = load_embeddings(embeddings_b)
-        report = validate_embedding_pair(a_arr, b_arr)
+        val_report = validate_embedding_pair(a_arr, b_arr)
 
-        if report.n_items <= 10:
+        if val_report.n_items <= 10:
             click.echo(
-                f"Error: n_items={report.n_items} is too small for k=10.",
+                f"Error: n_items={val_report.n_items} is too small for k=10.",
                 err=True,
             )
             sys.exit(_EXIT_INVALID)
@@ -368,6 +623,183 @@ def quick(embeddings_a: str, embeddings_b: str) -> None:
     except ValueError as exc:
         click.echo(f"Error: {exc}", err=True)
         sys.exit(_EXIT_INVALID)
+
+
+@main.command()
+@click.argument("json_results", type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "-f",
+    "--format",
+    "output_format",
+    type=click.Choice(["text", "markdown"], case_sensitive=False),
+    default="markdown",
+    show_default=True,
+    help="Output format.",
+)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="Output file path. Defaults to stdout.",
+)
+def report(json_results: str, output_format: str, output: str | None) -> None:
+    """Generate a formatted report from saved JSON results.
+
+    Converts the JSON output of a previous `edm compare --format json` run
+    to text or markdown format.
+    """
+    if output is not None and Path(output).exists():
+        click.echo(
+            f"Error: Output file '{Path(output).name}' already exists. Remove it first.",
+            err=True,
+        )
+        sys.exit(_EXIT_INVALID)
+
+    try:
+        raw = Path(json_results).read_text(encoding="utf-8")
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        click.echo(f"Error: JSON results file is not valid JSON: {exc}", err=True)
+        sys.exit(_EXIT_INVALID)
+
+    try:
+        report_data = _json_to_report_data(doc)
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(_EXIT_INVALID)
+
+    text = (
+        format_markdown_report(report_data)
+        if output_format == "markdown"
+        else format_text_report(report_data)
+    )
+    _write_output(text, output, quiet=False)
+
+
+@main.command(name="identify-regions")
+@click.argument("json_results", type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    "-l",
+    "--labels",
+    "labels_path",
+    required=True,
+    type=click.Path(exists=True, dir_okay=False),
+    help="Labels file (one label per line, matching embedding row order).",
+)
+@click.option(
+    "-o",
+    "--output",
+    type=click.Path(dir_okay=False),
+    default=None,
+    help="Output file path. Defaults to stdout.",
+)
+@click.option(
+    "-f",
+    "--format",
+    "output_format",
+    type=click.Choice(["text", "json", "markdown"], case_sensitive=False),
+    default="text",
+    show_default=True,
+    help="Output format.",
+)
+def identify_regions(
+    json_results: str,
+    labels_path: str,
+    output: str | None,
+    output_format: str,
+) -> None:
+    """Identify drift regions from saved comparison results and a labels file.
+
+    Loads per-point scores from a JSON results file (requires
+    --include-per-point to have been used during compare), applies labels,
+    computes per-region metrics, and outputs a region-focused report.
+    """
+    if output is not None and Path(output).exists():
+        click.echo(
+            f"Error: Output file '{Path(output).name}' already exists. Remove it first.",
+            err=True,
+        )
+        sys.exit(_EXIT_INVALID)
+
+    try:
+        raw = Path(json_results).read_text(encoding="utf-8")
+        doc = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        click.echo(f"Error: JSON results file is not valid JSON: {exc}", err=True)
+        sys.exit(_EXIT_INVALID)
+
+    try:
+        report_data = _json_to_report_data(doc)
+    except ValueError as exc:
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(_EXIT_INVALID)
+
+    # Verify per-point arrays are present
+    if not report_data.neighborhood_results:
+        click.echo("Error: JSON results file has no neighbourhood metrics.", err=True)
+        sys.exit(_EXIT_INVALID)
+
+    k_values = sorted(report_data.neighborhood_results)
+    k_region = 10 if 10 in report_data.neighborhood_results else k_values[0]
+    nm = report_data.neighborhood_results[k_region]
+
+    if len(nm.jaccard_per_point) == 0:
+        click.echo(
+            "Error: JSON results file does not contain per-point arrays. "
+            "Re-run `edm compare` with --include-per-point to enable region analysis.",
+            err=True,
+        )
+        sys.exit(_EXIT_INVALID)
+
+    n_items = len(nm.jaccard_per_point)
+
+    try:
+        raw_labels = load_labels(labels_path, expected_n=n_items)
+    except (FileNotFoundError, ValueError) as exc:
+        click.echo(f"Error: {exc}", err=True)
+        sys.exit(_EXIT_INVALID)
+
+    label_data = build_label_data(raw_labels)
+    thresholds = load_thresholds(None)
+
+    region_analysis = compute_drift_regions(
+        label_data.labels, nm, thresholds, primary_k=k_region
+    )
+    recommendation = generate_recommendation(
+        report_data.overall_severity or Severity.LOW,
+        report_data.metric_severities,
+        region_analysis,
+    )
+
+    updated = ReportData(
+        embeddings_a_path=report_data.embeddings_a_path,
+        embeddings_b_path=report_data.embeddings_b_path,
+        n_items=report_data.n_items,
+        dim_a=report_data.dim_a,
+        dim_b=report_data.dim_b,
+        warnings=report_data.warnings,
+        neighborhood_results=report_data.neighborhood_results,
+        distance_metrics=report_data.distance_metrics,
+        geometry_metrics=report_data.geometry_metrics,
+        cluster_metrics=report_data.cluster_metrics,
+        hubness_metrics=report_data.hubness_metrics,
+        region_analysis=region_analysis,
+        recommendation=recommendation,
+        label_data=label_data,
+        overall_severity=report_data.overall_severity,
+        metric_severities=report_data.metric_severities,
+        include_per_point=False,
+    )
+
+    if output_format == "json":
+        text = format_json_report(updated)
+    elif output_format == "markdown":
+        text = format_markdown_report(updated)
+    else:
+        text = format_text_report(updated)
+
+    _write_output(text, output, quiet=False)
 
 
 if __name__ == "__main__":
