@@ -25,9 +25,9 @@ Part of the datasculptures portfolio — datasculptures.com.
 
 ## Current state
 
-**Phase:** 2 — complete / Phase 3 — not started
-**Branch:** main (tagged v0.3.0)
-**Next step:** Create feature/phase-3-cluster-hubness branch and begin Phase 3
+**Phase:** 3 — complete / Phase 4 — not started
+**Branch:** main (tagged v0.4.0)
+**Next step:** Create feature/phase-4-regions branch and begin Phase 4
 
 ## Session 1 — 2026-04-27
 ### Branch: feature/phase-0-scaffold
@@ -86,8 +86,26 @@ Part of the datasculptures portfolio — datasculptures.com.
 - [ ] cli.py lines 271-272, 314-315: TOCTOU FileNotFoundError guards — unreachable via Click (intentional)
 - [ ] validation.py lines 90, 95: NaN/Inf warnings for matrix B NaN/Inf (covered by B-side tests; marginal)
 ### Next session starts at:
-- [ ] git checkout -b feature/phase-3-cluster-hubness
-- [ ] Implement edm/metrics/cluster.py per Phase 3 spec
+- [x] git checkout -b feature/phase-3-cluster-hubness — done
+
+## Session 4 — 2026-05-05
+### Branch: feature/phase-3-cluster-hubness
+### Completed:
+- [x] edm/metrics/cluster.py — ClusterInfo, ClusterStabilityMetrics, discover_clusters(), compute_cluster_stability(), _per_cluster_stability()
+- [x] edm/metrics/hubness.py — HubnessMetrics, _compute_nk(), compute_hubness_shift() with Spearman + skewness
+- [x] edm/analysis/severity.py — cluster_ari and hubness_correlation thresholds added to DEFAULT_THRESHOLDS
+- [x] edm/io/exporters.py — cluster_metrics and hubness_metrics fields in ReportData; cluster_stability and hubness_shift sections in text/JSON; JSON version 3.0
+- [x] edm/cli.py — --no-clusters, --no-hubs, --min-cluster-size flags; NaN guard on hubness severity
+- [x] src/edm/__init__.py __version__ bumped to 0.4.0
+- [x] 3 new test files: test_cluster.py (20 tests), test_hubness.py (15 tests), test_cli_compare_phase3.py (17 tests)
+- [x] --no-ff merge to main, v0.4.0 tagged
+### Tests added: 262 total (52 new in Phase 3; all passing)
+### Coverage: 99% total; cluster.py and hubness.py at 100%
+### Open issues:
+- [ ] cli.py lines 320-321, 363-364: quick command TOCTOU guards — unreachable via Click (intentional)
+### Next session starts at:
+- [ ] git checkout -b feature/phase-4-regions
+- [ ] Implement edm/io/labels.py per Phase 4 spec
 
 ---
 
