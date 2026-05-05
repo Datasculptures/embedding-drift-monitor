@@ -25,9 +25,9 @@ Part of the datasculptures portfolio — datasculptures.com.
 
 ## Current state
 
-**Phase:** 3 — complete / Phase 4 — not started
-**Branch:** main (tagged v0.4.0)
-**Next step:** Create feature/phase-4-regions branch and begin Phase 4
+**Phase:** 4 — complete / Phase 5 — not started
+**Branch:** main (tagged v0.5.0)
+**Next step:** Create feature/phase-5-polish branch and begin Phase 5
 
 ## Session 1 — 2026-04-27
 ### Branch: feature/phase-0-scaffold
@@ -106,6 +106,25 @@ Part of the datasculptures portfolio — datasculptures.com.
 ### Next session starts at:
 - [ ] git checkout -b feature/phase-4-regions
 - [ ] Implement edm/io/labels.py per Phase 4 spec
+
+## Session 5 — 2026-05-05
+### Branch: feature/phase-4-regions
+### Completed:
+- [x] edm/io/labels.py — LabelData, load_labels(), load_metadata() (CSV + JSON), build_label_data()
+- [x] edm/analysis/drift_regions.py — RegionMetrics, DriftRegionAnalysis, compute_drift_regions()
+- [x] edm/analysis/recommendations.py — Recommendation, generate_recommendation() with action/summary/details/affected_regions
+- [x] edm/io/exporters.py — format_markdown_report(), _escape_markdown(), region + recommendation sections in text/JSON, JSON version 4.0, ReportData gains region_analysis/recommendation/label_data
+- [x] edm/cli.py — compare gains -l/--labels, -m/--metadata, --format markdown; new report subcommand; new identify-regions subcommand; _write_output helper; _json_to_report_data deserializer
+- [x] src/edm/__init__.py __version__ bumped to 0.5.0
+- [x] 7 new test files: test_labels, test_drift_regions, test_recommendations, test_markdown_exporter, test_cli_report, test_cli_identify_regions, test_cli_compare_phase4 (111 new tests)
+- [x] --no-ff merge to main, v0.5.0 tagged
+### Tests added: 373 total (111 new in Phase 4; all passing)
+### Coverage: 98% total; all Phase 4 modules ≥ 93%
+### Open issues:
+- [ ] cli.py lines 220-234: _json_to_report_data TOCTOU guards — unreachable in normal flow (intentional)
+### Next session starts at:
+- [ ] git checkout -b feature/phase-5-polish
+- [ ] Audit edge cases, performance profiling, docs, PyPI packaging
 
 ---
 
