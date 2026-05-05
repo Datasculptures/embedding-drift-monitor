@@ -53,7 +53,7 @@ def test_format_json_has_version(runner: CliRunner, npy_pair: tuple[str, str]) -
     """JSON output includes a version key."""
     pa, pb = npy_pair
     result = runner.invoke(main, ["compare", pa, pb, "-k", "5", "--format", "json", "-q"])
-    assert json.loads(result.output)["version"] == "3.0"
+    assert json.loads(result.output)["version"] == "4.0"
 
 
 def test_format_json_has_severity(runner: CliRunner, npy_pair: tuple[str, str]) -> None:

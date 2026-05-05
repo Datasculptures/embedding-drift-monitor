@@ -55,13 +55,13 @@ def test_default_includes_hubness_section(runner: CliRunner, npy_pair: tuple[str
     assert "hubness_shift" in parsed["metrics"]
 
 
-def test_default_json_version_is_3(runner: CliRunner, npy_pair: tuple[str, str]) -> None:
-    """JSON output version is '3.0'."""
+def test_default_json_version_is_4(runner: CliRunner, npy_pair: tuple[str, str]) -> None:
+    """JSON output version is '4.0'."""
     pa, pb = npy_pair
     result = runner.invoke(
         main, ["compare", pa, pb, "-k", "5", "--format", "json", "-q"]
     )
-    assert json.loads(result.output)["version"] == "3.0"
+    assert json.loads(result.output)["version"] == "4.0"
 
 
 # ---------------------------------------------------------------------------
