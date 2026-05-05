@@ -13,7 +13,9 @@ from edm.core.sampling import sample_indices
 from edm.core.validation import DegenerateInputError, ShapeMismatchError, validate_embedding_pair
 from edm.io.exporters import ReportData, _jaccard_band, format_json_report, format_text_report
 from edm.io.loaders import load_embeddings
+from edm.metrics.cluster import compute_cluster_stability
 from edm.metrics.distance import compute_distance_distribution_shift, compute_global_geometry
+from edm.metrics.hubness import compute_hubness_shift
 from edm.metrics.neighborhood import compute_neighborhood_metrics
 
 _EXIT_GENERAL = 1
@@ -138,6 +140,22 @@ def main() -> None:
     is_flag=True,
     help="Skip the Mantel global geometry metric.",
 )
+@click.option(
+    "--no-clusters",
+    is_flag=True,
+    help="Skip the HDBSCAN cluster stability metric.",
+)
+@click.option(
+    "--no-hubs",
+    is_flag=True,
+    help="Skip the hubness N_k shift metric.",
+)
+@click.option(
+    "--min-cluster-size",
+    default=5,
+    show_default=True,
+    help="Minimum cluster size for HDBSCAN (must be >= 2).",
+)
 def compare(
     embeddings_a: str,
     embeddings_b: str,
@@ -151,6 +169,9 @@ def compare(
     config_path: str | None,
     no_distance: bool,
     no_geometry: bool,
+    no_clusters: bool,
+    no_hubs: bool,
+    min_cluster_size: int,
 ) -> None:
     """Compare two embedding matrices and report drift metrics."""
     try:
@@ -216,6 +237,19 @@ def compare(
                 _emit("Computing global geometry (Mantel)...", quiet)
                 geometry_metrics = compute_global_geometry(a_arr, b_arr, sampling)
 
+        cluster_metrics = None
+        if not no_clusters:
+            _emit("Computing cluster stability (HDBSCAN)...", quiet)
+            cluster_metrics = compute_cluster_stability(
+                a_arr, b_arr, min_cluster_size=min_cluster_size
+            )
+
+        hubness_metrics = None
+        if not no_hubs:
+            _emit("Computing hubness shift...", quiet)
+            k_hub = sorted(knn_a)[-1]
+            hubness_metrics = compute_hubness_shift(knn_a[k_hub], knn_b[k_hub])
+
         # Classify severities
         metric_severities: dict[str, object] = {}
         # Use the largest k for neighbourhood severity
@@ -238,6 +272,19 @@ def compare(
             metric_severities["mantel_r"] = classify_severity(
                 geometry_metrics.mantel_r, thresholds["mantel_r"]
             )
+        if cluster_metrics is not None and "cluster_ari" in thresholds:
+            metric_severities["cluster_ari"] = classify_severity(
+                cluster_metrics.ari, thresholds["cluster_ari"]
+            )
+        hub_corr = hubness_metrics.hubness_correlation if hubness_metrics is not None else None
+        if (
+            hub_corr is not None
+            and hub_corr == hub_corr  # NaN check
+            and "hubness_correlation" in thresholds
+        ):
+            metric_severities["hubness_correlation"] = classify_severity(
+                hub_corr, thresholds["hubness_correlation"]
+            )
 
         from edm.analysis.severity import Severity
 
@@ -257,6 +304,8 @@ def compare(
             neighborhood_results=neighborhood_results,
             distance_metrics=distance_metrics,
             geometry_metrics=geometry_metrics,
+            cluster_metrics=cluster_metrics,
+            hubness_metrics=hubness_metrics,
             overall_severity=overall,
             metric_severities=typed_severities,
             include_per_point=include_per_point,
