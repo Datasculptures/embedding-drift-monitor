@@ -1,14 +1,13 @@
 """Tests for edm.io.loaders."""
 
 import io
-import pickle
 
 import numpy as np
 import pytest
 
 from edm.io.loaders import (
     MAX_EMBEDDING_FILE_BYTES,
-    MAX_TEXT_FILE_BYTES,
+    _check_file_size,
     get_supported_formats,
     load_embeddings,
 )
@@ -67,7 +66,7 @@ def test_load_npy_rejects_pickle(tmp_path: pytest.TempPathFactory) -> None:
     buf = io.BytesIO()
     np.save(buf, obj, allow_pickle=True)  # type: ignore[call-overload]
     p.write_bytes(buf.getvalue())
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError):
         load_embeddings(p)
 
 
@@ -178,7 +177,8 @@ def test_embedding_file_size_cap_exceeded(
     np.save(p, np.zeros((10, 10)))
 
     def _fake_check(path: object, max_bytes: int) -> None:
-        raise ValueError(f"File big.npy is 51.0 MB, exceeding the {max_bytes // (1024 * 1024)} MB cap.")
+        mb = max_bytes // (1024 * 1024)
+        raise ValueError(f"File big.npy is 51.0 MB, exceeding the {mb} MB cap.")
 
     monkeypatch.setattr(loaders_mod, "_check_file_size", _fake_check)
     with pytest.raises(ValueError, match="MB cap"):
@@ -195,44 +195,32 @@ def test_text_file_size_cap_exceeded(
     np.savetxt(p, np.zeros((5, 5)), delimiter=",", encoding="utf-8")
 
     def _fake_check(path: object, max_bytes: int) -> None:
-        raise ValueError(f"File big.csv is 11.0 MB, exceeding the {max_bytes // (1024 * 1024)} MB cap.")
+        mb = max_bytes // (1024 * 1024)
+        raise ValueError(f"File big.csv is 11.0 MB, exceeding the {mb} MB cap.")
 
     monkeypatch.setattr(loaders_mod, "_check_file_size", _fake_check)
     with pytest.raises(ValueError, match="MB cap"):
         load_embeddings(p)
 
 
-def test_check_file_size_at_cap_accepted(tmp_path: pytest.TempPathFactory, small_array: np.ndarray) -> None:
-    """_check_file_size does not raise when size equals the cap exactly."""
-    from edm.io.loaders import _check_file_size, MAX_EMBEDDING_FILE_BYTES
+def test_check_file_size_at_cap_and_over() -> None:
+    """_check_file_size passes at exactly the cap and raises when over."""
 
-    p = tmp_path / "exact.npy"  # type: ignore[operator]
-    np.save(p, small_array)
-    # Override real stat with a known size via monkeypatching is fragile;
-    # instead test the function logic directly with a fake path object.
-    import os
-
-    class _FakePath:
-        name = "exact.npy"
-
-        def stat(self) -> os.stat_result:  # type: ignore[override]
-            r = os.stat_result((0,) * 10)
-            object.__setattr__(r, "st_size", MAX_EMBEDDING_FILE_BYTES)
-            return r
-
-    # _check_file_size only calls path.stat().st_size
-    # We verify it raises when over and passes when equal
     class _AtCap:
         name = "exact.npy"
+
         class _S:
             st_size = MAX_EMBEDDING_FILE_BYTES
+
         def stat(self) -> "_AtCap._S":
             return self._S()
 
     class _OverCap:
-        name = "exact.npy"
+        name = "over.npy"
+
         class _S:
             st_size = MAX_EMBEDDING_FILE_BYTES + 1
+
         def stat(self) -> "_OverCap._S":
             return self._S()
 

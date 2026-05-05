@@ -28,9 +28,9 @@ def test_cli_help() -> None:
     assert "Embedding Drift Monitor" in result.output
 
 
-def test_compare_stub() -> None:
-    """The compare subcommand prints a not-implemented message and exits 0."""
+def test_compare_help() -> None:
+    """The compare subcommand help exits 0 and describes the command."""
     runner = CliRunner()
-    result = runner.invoke(main, ["compare"])
+    result = runner.invoke(main, ["compare", "--help"])
     assert result.exit_code == 0
-    assert "Not yet implemented" in result.output
+    assert "Compare" in result.output

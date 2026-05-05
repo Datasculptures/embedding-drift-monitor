@@ -96,7 +96,7 @@ def _load_npy(path: Path) -> np.ndarray:
     Returns:
         The loaded numpy array.
     """
-    return np.load(path, allow_pickle=False)  # type: ignore[return-value]
+    return np.load(path, allow_pickle=False)  # type: ignore[no-any-return]
 
 
 def _load_npz(path: Path) -> np.ndarray:
@@ -120,7 +120,7 @@ def _load_npz(path: Path) -> np.ndarray:
             f"NPZ archive {path.name} contains multiple arrays: {keys}. "
             f"Extract the desired array first (e.g. np.load(path)['{keys[0]}'])."
         )
-    return archive[keys[0]]  # type: ignore[return-value]
+    return archive[keys[0]]  # type: ignore[no-any-return]
 
 
 def _load_delimited(path: Path, delimiter: str) -> np.ndarray:
@@ -140,7 +140,7 @@ def _load_delimited(path: Path, delimiter: str) -> np.ndarray:
         ValueError: If the file cannot be parsed as numeric data.
     """
     try:
-        return np.loadtxt(  # type: ignore[return-value]
+        return np.loadtxt(
             path,
             delimiter=delimiter,
             encoding="utf-8",
@@ -148,7 +148,7 @@ def _load_delimited(path: Path, delimiter: str) -> np.ndarray:
         )
     except ValueError:
         # First row is likely a header — skip and retry
-        return np.loadtxt(  # type: ignore[return-value]
+        return np.loadtxt(
             path,
             delimiter=delimiter,
             encoding="utf-8",

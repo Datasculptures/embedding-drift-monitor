@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from edm.core.knn import KNNResult, compute_knn, compute_knn_multi_k
+from edm.core.knn import compute_knn, compute_knn_multi_k
 
 
 @pytest.fixture

@@ -51,7 +51,7 @@ def _interpretation(metrics_k10: NeighborhoodMetrics) -> str:
     lost_pct = round((1.0 - j) * 100)
 
     j_label = _jaccard_band(j)
-    r_label = _rank_band(r) if not (r != r) else "UNDEFINED"  # NaN check
+    r_label = _rank_band(r) if r == r else "UNDEFINED"  # NaN check: NaN != NaN
 
     if j_label == "LOW DRIFT" and r_label == "LOW DRIFT":
         return (
