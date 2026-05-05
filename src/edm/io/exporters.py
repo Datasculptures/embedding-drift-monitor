@@ -5,7 +5,9 @@ import textwrap
 from dataclasses import dataclass, field
 
 from edm.analysis.severity import Severity
+from edm.metrics.cluster import ClusterStabilityMetrics
 from edm.metrics.distance import DistanceDistributionMetrics, GlobalGeometryMetrics
+from edm.metrics.hubness import HubnessMetrics
 from edm.metrics.neighborhood import NeighborhoodMetrics
 
 _SEPARATOR = "=" * 60
@@ -30,6 +32,8 @@ class ReportData:
         neighborhood_results: Dict mapping k → NeighborhoodMetrics.
         distance_metrics: KS distribution shift result, or None if skipped.
         geometry_metrics: Mantel geometry result, or None if skipped.
+        cluster_metrics: HDBSCAN cluster stability result, or None if skipped.
+        hubness_metrics: Hubness N_k shift result, or None if skipped.
         overall_severity: Aggregated worst-case severity, or None if not classified.
         metric_severities: Per-metric severity dict, or None if not classified.
         include_per_point: Whether per-point arrays are included in JSON output.
@@ -44,6 +48,8 @@ class ReportData:
     neighborhood_results: dict[int, NeighborhoodMetrics]
     distance_metrics: DistanceDistributionMetrics | None = None
     geometry_metrics: GlobalGeometryMetrics | None = None
+    cluster_metrics: ClusterStabilityMetrics | None = None
+    hubness_metrics: HubnessMetrics | None = None
     overall_severity: Severity | None = None
     metric_severities: dict[str, Severity] = field(default_factory=dict)
     include_per_point: bool = False
@@ -217,6 +223,50 @@ def format_text_report(report: ReportData) -> str:
             a(f"  Severity:     {report.metric_severities['mantel_r']}")
         a("")
 
+    # Cluster stability section
+    if report.cluster_metrics is not None:
+        cm = report.cluster_metrics
+        a(_DIVIDER)
+        a("  Cluster Membership Stability (HDBSCAN + ARI)")
+        a(_DIVIDER)
+        a("")
+        a(f"  ARI:              {cm.ari:.4f}")
+        a(f"  Min cluster size: {cm.min_cluster_size}")
+        n_cl_a, n_no_a = cm.cluster_info_a.n_clusters, cm.cluster_info_a.n_noise
+        n_cl_b, n_no_b = cm.cluster_info_b.n_clusters, cm.cluster_info_b.n_noise
+        a(f"  Clusters in A:    {n_cl_a}  (noise: {n_no_a})")
+        a(f"  Clusters in B:    {n_cl_b}  (noise: {n_no_b})")
+        if len(cm.per_cluster_stability) > 0:
+            mean_stab = float(cm.per_cluster_stability.mean())
+            a(f"  Per-cluster mean stability: {mean_stab:.4f}")
+        if "cluster_ari" in report.metric_severities:
+            a(f"  Severity:         {report.metric_severities['cluster_ari']}")
+        a("")
+
+    # Hubness shift section
+    if report.hubness_metrics is not None:
+        hm = report.hubness_metrics
+        a(_DIVIDER)
+        a("  Hubness Shift (N_k Spearman Correlation)")
+        a(_DIVIDER)
+        a("")
+        corr_str = (
+            "UNDEFINED" if hm.hubness_correlation != hm.hubness_correlation
+            else f"{hm.hubness_correlation:.4f}"
+        )
+        pval_str = (
+            "UNDEFINED" if hm.hubness_pvalue != hm.hubness_pvalue
+            else f"{hm.hubness_pvalue:.4f}"
+        )
+        a(f"  Correlation:  {corr_str}")
+        a(f"  p-value:      {pval_str}")
+        a(f"  k used:       {hm.k}")
+        a(f"  Skewness A:   {hm.skewness_a:.4f}")
+        a(f"  Skewness B:   {hm.skewness_b:.4f}")
+        if "hubness_correlation" in report.metric_severities:
+            a(f"  Severity:     {report.metric_severities['hubness_correlation']}")
+        a("")
+
     # Interpretation
     a(_DIVIDER)
     a("  Interpretation")
@@ -286,8 +336,36 @@ def format_json_report(report: ReportData) -> str:
             "was_truncated": gm.was_truncated,
         }
 
+    if report.cluster_metrics is not None:
+        cm = report.cluster_metrics
+        per_stab: list[float] | None = (
+            cm.per_cluster_stability.tolist() if len(cm.per_cluster_stability) > 0 else None
+        )
+        metrics["cluster_stability"] = {
+            "ari": cm.ari,
+            "min_cluster_size": cm.min_cluster_size,
+            "n_clusters_a": cm.cluster_info_a.n_clusters,
+            "n_noise_a": cm.cluster_info_a.n_noise,
+            "n_clusters_b": cm.cluster_info_b.n_clusters,
+            "n_noise_b": cm.cluster_info_b.n_noise,
+            "per_cluster_stability": per_stab,
+        }
+
+    if report.hubness_metrics is not None:
+        hm = report.hubness_metrics
+        metrics["hubness_shift"] = {
+            "hubness_correlation": _nan_to_none(hm.hubness_correlation),
+            "hubness_pvalue": _nan_to_none(hm.hubness_pvalue),
+            "k": hm.k,
+            "skewness_a": hm.skewness_a,
+            "skewness_b": hm.skewness_b,
+        }
+        if report.include_per_point:
+            metrics["hubness_shift"]["nk_a"] = hm.nk_a.tolist()  # type: ignore[index]
+            metrics["hubness_shift"]["nk_b"] = hm.nk_b.tolist()  # type: ignore[index]
+
     doc: dict[str, object] = {
-        "version": "2.0",
+        "version": "3.0",
         "reference": report.embeddings_a_path,
         "candidate": report.embeddings_b_path,
         "corpus": {
