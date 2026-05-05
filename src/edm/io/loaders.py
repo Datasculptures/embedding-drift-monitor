@@ -1,8 +1,10 @@
 """Embedding matrix loaders for .npy, .npz, .csv, and .tsv formats."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 
 MAX_EMBEDDING_FILE_BYTES = 50 * 1024 * 1024  # 50 MB
 MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024  # 10 MB
@@ -19,7 +21,7 @@ def get_supported_formats() -> list[str]:
     return list(_SUPPORTED_EXTENSIONS)
 
 
-def load_embeddings(path: Path | str) -> np.ndarray:
+def load_embeddings(path: Path | str) -> npt.NDArray[Any]:
     """Load an embedding matrix from a supported file format.
 
     Supported formats: .npy, .npz, .csv, .tsv
@@ -87,7 +89,7 @@ def _check_file_size(path: Path, max_bytes: int) -> None:
         )
 
 
-def _load_npy(path: Path) -> np.ndarray:
+def _load_npy(path: Path) -> npt.NDArray[Any]:
     """Load a .npy file.
 
     Args:
@@ -99,7 +101,7 @@ def _load_npy(path: Path) -> np.ndarray:
     return np.load(path, allow_pickle=False)  # type: ignore[no-any-return]
 
 
-def _load_npz(path: Path) -> np.ndarray:
+def _load_npz(path: Path) -> npt.NDArray[Any]:
     """Load a .npz archive containing exactly one array.
 
     Args:
@@ -123,7 +125,7 @@ def _load_npz(path: Path) -> np.ndarray:
     return archive[keys[0]]  # type: ignore[no-any-return]
 
 
-def _load_delimited(path: Path, delimiter: str) -> np.ndarray:
+def _load_delimited(path: Path, delimiter: str) -> npt.NDArray[Any]:
     """Load a CSV or TSV file into a float array.
 
     Attempts to parse the first row as floats. If that fails, treats it as
@@ -157,7 +159,7 @@ def _load_delimited(path: Path, delimiter: str) -> np.ndarray:
         )
 
 
-def _validate_array(arr: np.ndarray, name: str) -> np.ndarray:
+def _validate_array(arr: npt.NDArray[Any], name: str) -> npt.NDArray[Any]:
     """Validate array shape and dtype after loading.
 
     Args:

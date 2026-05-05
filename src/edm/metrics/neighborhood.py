@@ -1,8 +1,10 @@
 """Neighborhood stability and rank correlation metrics."""
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
+import numpy.typing as npt
 from scipy.stats import spearmanr
 
 from edm.core.knn import KNNResult
@@ -28,10 +30,10 @@ class NeighborhoodMetrics:
     k: int
     jaccard_mean: float
     jaccard_std: float
-    jaccard_per_point: np.ndarray
+    jaccard_per_point: npt.NDArray[Any]
     rank_correlation_mean: float
     rank_correlation_std: float
-    rank_correlation_per_point: np.ndarray
+    rank_correlation_per_point: npt.NDArray[Any]
     rank_correlation_n_defined: int
 
 
@@ -86,9 +88,9 @@ def compute_neighborhood_metrics(
 
 
 def _jaccard_per_point(
-    indices_a: np.ndarray,
-    indices_b: np.ndarray,
-) -> np.ndarray:
+    indices_a: npt.NDArray[Any],
+    indices_b: npt.NDArray[Any],
+) -> npt.NDArray[Any]:
     """Compute Jaccard similarity for each row of two k-NN index arrays.
 
     Jaccard(A_i, B_i) = |A_i ∩ B_i| / |A_i ∪ B_i|.
@@ -112,11 +114,11 @@ def _jaccard_per_point(
 
 
 def _rank_correlation_per_point(
-    indices_a: np.ndarray,
-    distances_a: np.ndarray,
-    indices_b: np.ndarray,
-    distances_b: np.ndarray,
-) -> np.ndarray:
+    indices_a: npt.NDArray[Any],
+    distances_a: npt.NDArray[Any],
+    indices_b: npt.NDArray[Any],
+    distances_b: npt.NDArray[Any],
+) -> npt.NDArray[Any]:
     """Compute per-point Spearman correlation of neighbour distances.
 
     For each point, finds the neighbours common to both A and B, then

@@ -1,8 +1,9 @@
 """Shared k-nearest-neighbour computation infrastructure."""
 
 from dataclasses import dataclass
+from typing import Any
 
-import numpy as np
+import numpy.typing as npt
 from sklearn.neighbors import NearestNeighbors
 
 
@@ -18,13 +19,13 @@ class KNNResult:
         k: The number of neighbours computed.
     """
 
-    indices: np.ndarray
-    distances: np.ndarray
+    indices: npt.NDArray[Any]
+    distances: npt.NDArray[Any]
     k: int
 
 
 def compute_knn(
-    embeddings: np.ndarray,
+    embeddings: npt.NDArray[Any],
     k: int,
     metric: str = "euclidean",
 ) -> KNNResult:
@@ -66,7 +67,7 @@ def compute_knn(
 
 
 def compute_knn_multi_k(
-    embeddings: np.ndarray,
+    embeddings: npt.NDArray[Any],
     k_values: list[int],
     metric: str = "euclidean",
 ) -> dict[int, KNNResult]:
