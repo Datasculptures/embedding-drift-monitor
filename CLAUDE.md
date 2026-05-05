@@ -25,9 +25,9 @@ Part of the datasculptures portfolio — datasculptures.com.
 
 ## Current state
 
-**Phase:** 0 — complete / Phase 1 — not started
-**Branch:** main (tagged v0.1.0)
-**Next step:** Create feature/phase-1-neighborhood branch and begin Phase 1
+**Phase:** 1 — complete / Phase 2 — not started
+**Branch:** main (tagged v0.2.0)
+**Next step:** Create feature/phase-2-distribution branch and begin Phase 2
 
 ## Session 1 — 2026-04-27
 ### Branch: feature/phase-0-scaffold
@@ -45,9 +45,26 @@ Part of the datasculptures portfolio — datasculptures.com.
 ### Coverage: 100% (all stubs, only real code is cli.py + __init__.py)
 ### Open issues:
 - [ ] Python 3.12 is installed (not 3.11) — runtime works fine; mypy targets 3.11 as required
+
+## Session 2 — 2026-05-05
+### Branch: feature/phase-1-neighborhood
+### Completed:
+- [x] edm/io/loaders.py — .npy/.npz/.csv/.tsv with 50MB/10MB caps, allow_pickle=False
+- [x] edm/core/validation.py — ValidationReport, ShapeMismatchError, DegenerateInputError
+- [x] edm/core/knn.py — compute_knn + compute_knn_multi_k (max-k-then-slice)
+- [x] edm/metrics/neighborhood.py — Jaccard + Spearman with NaN handling, std fields
+- [x] edm/io/exporters.py — text report with severity bands and interpretation paragraph
+- [x] edm/cli.py — functional compare (multi-k, --output, --quiet) and quick commands
+- [x] tests/conftest.py — shared fixtures (small_embeddings, perturbed, scrambled)
+- [x] 6 test files: test_loaders, test_validation, test_knn, test_neighborhood, test_exporters, test_cli_compare
+- [x] --no-ff merge to main, v0.2.0 tagged
+### Tests added: 100 (all passing)
+### Coverage: 97% total; all Phase 1 modules ≥ 90%
+### Open issues:
+- [ ] cli.py lines 159-160, 202-203: TOCTOU FileNotFoundError guards — unreachable via Click (intentional)
 ### Next session starts at:
-- [ ] git checkout -b feature/phase-1-neighborhood
-- [ ] Implement edm/io/loaders.py per Phase 1 §3.1
+- [ ] git checkout -b feature/phase-2-distribution
+- [ ] Implement edm/core/sampling.py per Phase 2 §3.1
 
 ---
 
