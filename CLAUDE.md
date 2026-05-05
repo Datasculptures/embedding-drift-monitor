@@ -25,9 +25,9 @@ Part of the datasculptures portfolio — datasculptures.com.
 
 ## Current state
 
-**Phase:** 1 — complete / Phase 2 — not started
-**Branch:** main (tagged v0.2.0)
-**Next step:** Create feature/phase-2-distribution branch and begin Phase 2
+**Phase:** 2 — complete / Phase 3 — not started
+**Branch:** main (tagged v0.3.0)
+**Next step:** Create feature/phase-3-cluster-hubness branch and begin Phase 3
 
 ## Session 1 — 2026-04-27
 ### Branch: feature/phase-0-scaffold
@@ -65,6 +65,29 @@ Part of the datasculptures portfolio — datasculptures.com.
 ### Next session starts at:
 - [ ] git checkout -b feature/phase-2-distribution
 - [ ] Implement edm/core/sampling.py per Phase 2 §3.1
+
+## Session 3 — 2026-05-05
+### Branch: feature/phase-2-distribution
+### Completed:
+- [x] edm/core/sampling.py — SamplingResult, sample_indices() (_flat_to_triu quadratic formula), estimate_pairwise_memory()
+- [x] edm/metrics/distance.py — DistanceDistributionMetrics, GlobalGeometryMetrics, KS + Spearman Mantel (shared sampling)
+- [x] edm/analysis/severity.py — Severity(StrEnum), SeverityThreshold, classify_severity(), aggregate_severity(), DEFAULT_THRESHOLDS
+- [x] edm/config/thresholds.py — load_thresholds() with tomllib TOML override support
+- [x] edm/core/progress.py — ProgressReporter context manager (sys.stderr, quiet suppression)
+- [x] edm/io/exporters.py — ReportData dataclass, updated format_text_report(ReportData), format_json_report(), NaN→null
+- [x] edm/cli.py — --format, --sample-size, --seed, --include-per-point, --config, --no-distance, --no-geometry
+- [x] fix(types): npt.NDArray[Any] on all ndarray parameters (mypy strict + numpy 1.26 stubs)
+- [x] src/edm/__init__.py __version__ bumped to 0.3.0
+- [x] 7 new test files; test_exporters.py updated to ReportData API
+- [x] --no-ff merge to main, v0.3.0 tagged
+### Tests added: 210 total (110 new in Phase 2; all passing)
+### Coverage: 99% total; all Phase 2 modules at 100%
+### Open issues:
+- [ ] cli.py lines 271-272, 314-315: TOCTOU FileNotFoundError guards — unreachable via Click (intentional)
+- [ ] validation.py lines 90, 95: NaN/Inf warnings for matrix B NaN/Inf (covered by B-side tests; marginal)
+### Next session starts at:
+- [ ] git checkout -b feature/phase-3-cluster-hubness
+- [ ] Implement edm/metrics/cluster.py per Phase 3 spec
 
 ---
 
