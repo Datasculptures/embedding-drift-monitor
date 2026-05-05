@@ -43,7 +43,7 @@ class SeverityThreshold:
     higher_is_better: bool
 
 
-#: Default severity thresholds for all Phase 2 metrics.
+#: Default severity thresholds for all Phase 2 and Phase 3 metrics.
 DEFAULT_THRESHOLDS: dict[str, SeverityThreshold] = {
     "jaccard": SeverityThreshold(
         metric="jaccard",
@@ -71,6 +71,20 @@ DEFAULT_THRESHOLDS: dict[str, SeverityThreshold] = {
         low_moderate=0.95,
         moderate_high=0.8,
         high_critical=0.5,
+        higher_is_better=True,
+    ),
+    "cluster_ari": SeverityThreshold(
+        metric="cluster_ari",
+        low_moderate=0.8,
+        moderate_high=0.5,
+        high_critical=0.2,
+        higher_is_better=True,
+    ),
+    "hubness_correlation": SeverityThreshold(
+        metric="hubness_correlation",
+        low_moderate=0.8,
+        moderate_high=0.5,
+        high_critical=0.2,
         higher_is_better=True,
     ),
 }
