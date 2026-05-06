@@ -25,9 +25,9 @@ Part of the datasculptures portfolio — datasculptures.com.
 
 ## Current state
 
-**Phase:** 4 — complete / Phase 5 — not started
-**Branch:** main (tagged v0.5.0)
-**Next step:** Create feature/phase-5-polish branch and begin Phase 5
+**Phase:** 5 — complete / v1.0.0 released
+**Branch:** main (tagged v1.0.0)
+**Next step:** N/A — all phases complete. Ready for PyPI publish (`twine upload dist/*`).
 
 ## Session 1 — 2026-04-27
 ### Branch: feature/phase-0-scaffold
@@ -125,6 +125,27 @@ Part of the datasculptures portfolio — datasculptures.com.
 ### Next session starts at:
 - [ ] git checkout -b feature/phase-5-polish
 - [ ] Audit edge cases, performance profiling, docs, PyPI packaging
+
+## Session 6 — 2026-05-05
+### Branch: feature/phase-5-release
+### Completed:
+- [x] tests/test_cli_compare_phase4.py — 27 tests completing Phase 4 coverage
+- [x] perf(neighborhood): pre-sort k-NN index arrays with np.sort(axis=1) before loop
+- [x] feat(exporters): _truncate_label (100-char cap with "..."), markdown region table capped at 20 rows
+- [x] feat(cli): --force on compare/report/identify-regions, --exclude-nan with NaN row exclusion + label alignment
+- [x] feat(cli): HDBSCAN memory warning at > 4 GB estimated usage
+- [x] feat(cli): --help strings polished verb-first across all subcommands
+- [x] test(phase-5): test_edge_cases.py (26 tests) + test_performance.py (1 fast + 2 slow)
+- [x] docs: README complete rewrite, CHANGELOG.md, SECURITY_AUDIT.md
+- [x] chore: pyproject.toml v1.0.0, readme, Production/Stable classifier, project URLs, build/twine dev deps, slow marker
+- [x] --no-ff merge to main, v1.0.0 tag
+- [x] python -m build + twine check: both artifacts PASS
+### Tests added: 399 total passing (non-slow), 2 deselected slow
+### Coverage: 98%
+### Open issues:
+- [ ] pyproject.toml license table format deprecated by setuptools (not blocking; deadline 2027-02-18)
+### Next session starts at:
+- [ ] twine upload dist/* when ready to publish to PyPI
 
 ---
 
