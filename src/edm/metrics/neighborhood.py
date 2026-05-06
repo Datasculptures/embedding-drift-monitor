@@ -96,7 +96,8 @@ def _jaccard_per_point(
     Jaccard(A_i, B_i) = |A_i ∩ B_i| / |A_i ∪ B_i|.
     Because both sets have exactly k elements, |union| = 2k - |intersection|.
 
-    This implementation is O(n × k log k).
+    Arrays are pre-sorted once as a vectorised numpy call, which is faster
+    than sorting inside each per-row intersect1d call.  O(n × k log k).
 
     Args:
         indices_a: Shape (n_items, k) — reference neighbour indices.
@@ -106,10 +107,12 @@ def _jaccard_per_point(
         Per-point Jaccard scores, shape (n_items,).
     """
     n_items, k = indices_a.shape
+    a_sorted = np.sort(indices_a, axis=1)
+    b_sorted = np.sort(indices_b, axis=1)
     scores = np.empty(n_items, dtype=np.float64)
     for i in range(n_items):
-        intersection = np.intersect1d(indices_a[i], indices_b[i], assume_unique=True)
-        scores[i] = len(intersection) / (2 * k - len(intersection))
+        inter = np.intersect1d(a_sorted[i], b_sorted[i], assume_unique=True)
+        scores[i] = len(inter) / (2 * k - len(inter))
     return scores
 
 

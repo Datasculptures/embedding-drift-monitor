@@ -92,6 +92,26 @@ def _rank_band(value: float) -> str:
     return _band(value, _RANK_BANDS)
 
 
+_MAX_LABEL_DISPLAY_CHARS = 100
+_MAX_MARKDOWN_REGIONS = 20
+
+
+def _truncate_label(text: str, max_len: int = _MAX_LABEL_DISPLAY_CHARS) -> str:
+    """Truncate a label to max_len characters, appending '...' if needed.
+
+    Args:
+        text: The label string.
+        max_len: Maximum character length before truncation.
+
+    Returns:
+        The original string if short enough, otherwise a truncated version
+        ending in '...'.
+    """
+    if len(text) > max_len:
+        return text[: max_len - 3] + "..."
+    return text
+
+
 def _escape_markdown(text: str) -> str:
     """Escape markdown-special characters in user-supplied text.
 
@@ -303,7 +323,7 @@ def format_text_report(report: ReportData) -> str:
         a(hdr)
         a("  " + "-" * (len(hdr) - 2))
         for r in ra.regions:
-            label_trunc = r.label[:30]
+            label_trunc = _truncate_label(r.label, 30)
             rc_str = (
                 "      N/A"
                 if r.rank_correlation_mean != r.rank_correlation_mean
@@ -599,16 +619,24 @@ def format_markdown_report(report: ReportData) -> str:
         ra = report.region_analysis
         a("## Drift Regions")
         a("")
+        displayed = ra.regions[:_MAX_MARKDOWN_REGIONS]
+        if ra.n_regions > _MAX_MARKDOWN_REGIONS:
+            a(
+                f"Showing {_MAX_MARKDOWN_REGIONS} of {ra.n_regions} regions "
+                f"(most affected first)."
+            )
+            a("")
         a(f"| Region | Items | Jaccard (k={ra.primary_k}) | Rank corr. | Severity |")
         a("|--------|-------|---------------|------------|----------|")
-        for r in ra.regions:
+        for r in displayed:
             rc_str = (
                 "N/A"
                 if r.rank_correlation_mean != r.rank_correlation_mean
                 else f"{r.rank_correlation_mean:.4f}"
             )
+            label_cell = _escape_markdown(_truncate_label(r.label))
             a(
-                f"| {_escape_markdown(r.label)} "
+                f"| {label_cell} "
                 f"| {r.n_items:,} "
                 f"| {r.jaccard_mean:.4f} "
                 f"| {rc_str} "
