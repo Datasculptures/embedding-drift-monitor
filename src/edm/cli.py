@@ -294,7 +294,7 @@ def main() -> None:
     "k_values_str",
     default=_DEFAULT_K,
     show_default=True,
-    help="Comma-separated k values for neighbourhood metrics.",
+    help="Comma-separated k values for neighbourhood analysis (e.g. '5,10,25').",
 )
 @click.option(
     "-o",
@@ -302,13 +302,13 @@ def main() -> None:
     "output_path",
     type=click.Path(dir_okay=False),
     default=None,
-    help="Output file path. Defaults to stdout.",
+    help="Write output to this file instead of stdout.",
 )
 @click.option(
     "-q",
     "--quiet",
     is_flag=True,
-    help="Suppress progress output to stderr.",
+    help="Suppress progress messages on stderr.",
 )
 @click.option(
     "-f",
@@ -317,13 +317,13 @@ def main() -> None:
     type=click.Choice(["text", "json", "markdown"], case_sensitive=False),
     default="text",
     show_default=True,
-    help="Output format.",
+    help="Report format: text (human-readable), json (machine-readable), or markdown.",
 )
 @click.option(
     "--sample-size",
     default=5000,
     show_default=True,
-    help="Maximum number of pairs for distance metrics.",
+    help="Max pairs sampled for distance/geometry metrics. Use 0 for all pairs.",
 )
 @click.option(
     "--seed",
@@ -334,29 +334,29 @@ def main() -> None:
 @click.option(
     "--include-per-point",
     is_flag=True,
-    help="Include per-point arrays in JSON output.",
+    help="Embed per-point arrays in JSON output (required for identify-regions).",
 )
 @click.option(
     "--config",
     "config_path",
     type=click.Path(exists=True, dir_okay=False),
     default=None,
-    help="Path to a TOML config file with custom severity thresholds.",
+    help="TOML file with custom severity thresholds (see .edm.toml format).",
 )
 @click.option(
     "--no-distance",
     is_flag=True,
-    help="Skip the KS distance distribution metric.",
+    help="Skip the KS distance-distribution metric.",
 )
 @click.option(
     "--no-geometry",
     is_flag=True,
-    help="Skip the Mantel global geometry metric.",
+    help="Skip the Mantel global-geometry metric.",
 )
 @click.option(
     "--no-clusters",
     is_flag=True,
-    help="Skip the HDBSCAN cluster stability metric.",
+    help="Skip the HDBSCAN cluster-stability metric.",
 )
 @click.option(
     "--no-hubs",
@@ -375,7 +375,7 @@ def main() -> None:
     "labels_path",
     type=click.Path(exists=True, dir_okay=False),
     default=None,
-    help="Labels file (one label per line, matching embedding row order).",
+    help="Labels file — one label per line, in corpus row order.",
 )
 @click.option(
     "-m",
@@ -383,7 +383,18 @@ def main() -> None:
     "metadata_path",
     type=click.Path(exists=True, dir_okay=False),
     default=None,
-    help="Metadata file (CSV or JSON) for enriched reporting.",
+    help="Metadata file (.csv or .json) with per-item attributes.",
+)
+@click.option(
+    "--exclude-nan",
+    "exclude_nan",
+    is_flag=True,
+    help="Drop rows containing NaN or Inf from both matrices before analysis.",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Overwrite existing output file without prompting.",
 )
 def compare(
     embeddings_a: str,
@@ -403,6 +414,8 @@ def compare(
     min_cluster_size: int,
     labels_path: str | None,
     metadata_path: str | None,
+    exclude_nan: bool,
+    force: bool,
 ) -> None:
     """Compare two embedding matrices and report drift metrics."""
     try:
@@ -411,11 +424,12 @@ def compare(
         click.echo(f"Error: {exc}", err=True)
         sys.exit(_EXIT_INVALID)
 
-    if output_path is not None:
+    if output_path is not None and not force:
         out = Path(output_path)
         if out.exists():
             click.echo(
-                f"Error: Output file '{out.name}' already exists. Remove it first.",
+                f"Error: Output file '{out.name}' already exists. "
+                f"Remove it or use --force to overwrite.",
                 err=True,
             )
             sys.exit(_EXIT_INVALID)
@@ -426,6 +440,25 @@ def compare(
         _emit("Loading embeddings...", quiet)
         a_arr = load_embeddings(embeddings_a)
         b_arr = load_embeddings(embeddings_b)
+
+        # NaN/Inf row exclusion (before validation so val_report reflects clean data)
+        excluded_indices: list[int] = []
+        if exclude_nan:
+            nan_mask_a = ~np.all(np.isfinite(a_arr), axis=1)
+            nan_mask_b = ~np.all(np.isfinite(b_arr), axis=1)
+            bad = np.where(nan_mask_a | nan_mask_b)[0]
+            if len(bad) > 0:
+                excluded_indices = bad.tolist()
+                shown = excluded_indices[:10]
+                suffix = " (showing first 10)" if len(excluded_indices) > 10 else ""
+                click.echo(
+                    f"Warning: Excluding {len(excluded_indices)} rows with NaN/Inf "
+                    f"values{suffix}: {shown}",
+                    err=True,
+                )
+                keep = np.setdiff1d(np.arange(len(a_arr)), bad)
+                a_arr = a_arr[keep]
+                b_arr = b_arr[keep]
 
         _emit("Validating...", quiet)
         val_report = validate_embedding_pair(a_arr, b_arr)
@@ -468,6 +501,13 @@ def compare(
 
         cluster_metrics = None
         if not no_clusters:
+            estimated_gb = n_items * n_items * 8 / 1e9
+            if estimated_gb > 4.0:
+                click.echo(
+                    f"Warning: cluster analysis on {n_items:,} items may require "
+                    f"~{estimated_gb:.1f} GB RAM. Use --no-clusters to skip.",
+                    err=True,
+                )
             _emit("Computing cluster stability (HDBSCAN)...", quiet)
             cluster_metrics = compute_cluster_stability(
                 a_arr, b_arr, min_cluster_size=min_cluster_size
@@ -480,10 +520,15 @@ def compare(
             hubness_metrics = compute_hubness_shift(knn_a[k_hub], knn_b[k_hub])
 
         # Load labels and metadata
+        # When --exclude-nan was used, load against the original count and slice.
         label_data: LabelData | None = None
         if labels_path is not None:
             _emit("Loading labels...", quiet)
-            raw_labels = load_labels(labels_path, expected_n=n_items)
+            original_n = n_items + len(excluded_indices)
+            raw_labels = load_labels(labels_path, expected_n=original_n)
+            if excluded_indices:
+                keep = np.setdiff1d(np.arange(original_n), np.array(excluded_indices))
+                raw_labels = raw_labels[keep]
             meta: dict[str, Any] | None = None
             if metadata_path is not None:
                 _emit("Loading metadata...", quiet)
@@ -634,24 +679,30 @@ def quick(embeddings_a: str, embeddings_b: str) -> None:
     type=click.Choice(["text", "markdown"], case_sensitive=False),
     default="markdown",
     show_default=True,
-    help="Output format.",
+    help="Report format: text (human-readable) or markdown.",
 )
 @click.option(
     "-o",
     "--output",
     type=click.Path(dir_okay=False),
     default=None,
-    help="Output file path. Defaults to stdout.",
+    help="Write output to this file instead of stdout.",
 )
-def report(json_results: str, output_format: str, output: str | None) -> None:
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Overwrite existing output file without prompting.",
+)
+def report(json_results: str, output_format: str, output: str | None, force: bool) -> None:
     """Generate a formatted report from saved JSON results.
 
     Converts the JSON output of a previous `edm compare --format json` run
     to text or markdown format.
     """
-    if output is not None and Path(output).exists():
+    if output is not None and not force and Path(output).exists():
         click.echo(
-            f"Error: Output file '{Path(output).name}' already exists. Remove it first.",
+            f"Error: Output file '{Path(output).name}' already exists. "
+            f"Remove it or use --force to overwrite.",
             err=True,
         )
         sys.exit(_EXIT_INVALID)
@@ -685,14 +736,14 @@ def report(json_results: str, output_format: str, output: str | None) -> None:
     "labels_path",
     required=True,
     type=click.Path(exists=True, dir_okay=False),
-    help="Labels file (one label per line, matching embedding row order).",
+    help="Labels file — one label per line, in corpus row order.",
 )
 @click.option(
     "-o",
     "--output",
     type=click.Path(dir_okay=False),
     default=None,
-    help="Output file path. Defaults to stdout.",
+    help="Write output to this file instead of stdout.",
 )
 @click.option(
     "-f",
@@ -701,13 +752,19 @@ def report(json_results: str, output_format: str, output: str | None) -> None:
     type=click.Choice(["text", "json", "markdown"], case_sensitive=False),
     default="text",
     show_default=True,
-    help="Output format.",
+    help="Report format: text, json, or markdown.",
+)
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Overwrite existing output file without prompting.",
 )
 def identify_regions(
     json_results: str,
     labels_path: str,
     output: str | None,
     output_format: str,
+    force: bool,
 ) -> None:
     """Identify drift regions from saved comparison results and a labels file.
 
@@ -715,9 +772,10 @@ def identify_regions(
     --include-per-point to have been used during compare), applies labels,
     computes per-region metrics, and outputs a region-focused report.
     """
-    if output is not None and Path(output).exists():
+    if output is not None and not force and Path(output).exists():
         click.echo(
-            f"Error: Output file '{Path(output).name}' already exists. Remove it first.",
+            f"Error: Output file '{Path(output).name}' already exists. "
+            f"Remove it or use --force to overwrite.",
             err=True,
         )
         sys.exit(_EXIT_INVALID)
